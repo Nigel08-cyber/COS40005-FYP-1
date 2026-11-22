@@ -3,10 +3,9 @@
   connected to the FastAPI backend (backend/README.md lists the endpoints).
   Project details, application review and team members live in projects.ts (shared with coordinators).
   Call these from the browser (through <DataView>) because the access token only exists there.
-  Fields the backend does not store yet are kept in the forms and marked "Not saved yet"
-  (see BACKEND_INTEGRATION.md, section 4).
+  The AI recommendations switch is the only form field the backend does not store yet (Part B).
 */
-import { ApiError, api, localToUtc, shortDay, todayInMalaysia, utcToLocal } from "@/lib/api/http";
+import { ApiError, api, errorMessage, localToUtc, shortDay, todayInMalaysia, utcToLocal } from "@/lib/api/http";
 import {
   type ProjectApi,
   categoryLabel,
@@ -23,6 +22,7 @@ import {
   CATEGORIES,
   EXPERIENCE_LEVELS,
   LANGUAGES,
+  splitLanguages,
   ORG_ACTIVITIES,
   ORG_TYPES,
   SESSION_TIMES,
@@ -80,6 +80,7 @@ const emptyProfile: OrgProfile = {
   type: ORG_TYPES[0],
   description: "",
   logoName: "",
+  logoUrl: "",
   registrationNo: "",
   areasOfActivity: [],
   state: "Selangor",
@@ -97,6 +98,10 @@ export function getOrgProfileOptions(): OrgProfileOptions {
   return { types: ORG_TYPES, activities: ORG_ACTIVITIES, states: STATES, skills: STANDING_SKILLS };
 }
 
+/** The logo endpoint is public; logo_updated_at makes the browser load a new image after a change. */
+const logoUrlOf = (ngo: NgoApi) =>
+  ngo.logo_updated_at ? `/api/ngos/${ngo.ngo_id}/logo?v=${encodeURIComponent(ngo.logo_updated_at)}` : "";
+
 export async function getOrgProfile(): Promise<OrgProfileData> {
   const ngo = await getMyNgo();
   if (!ngo) return { ngoId: null, status: null, profile: emptyProfile };
@@ -106,15 +111,21 @@ export async function getOrgProfile(): Promise<OrgProfileData> {
     profile: {
       ...emptyProfile,
       name: ngo.name,
+      type: ngo.organisation_type ?? emptyProfile.type,
       description: ngo.description ?? "",
+      logoName: ngo.logo_updated_at ? "Organisation logo" : "",
+      logoUrl: logoUrlOf(ngo),
       registrationNo: ngo.registration_no,
       areasOfActivity: splitList(ngo.focus_areas),
       state: ngo.state ?? "",
       serviceAreas: splitList(ngo.service_areas),
+      contactPerson: ngo.contact_person ?? "",
       email: ngo.email ?? "",
       phone: ngo.phone ?? "",
       website: ngo.website ?? "",
       officeAddress: ngo.address ?? "",
+      standingSkills: splitList(ngo.standing_skills),
+      typicalVolunteers: ngo.typical_volunteers ? String(ngo.typical_volunteers) : "",
     },
   };
 }
@@ -155,25 +166,51 @@ async function createWithRegistrationNo(body: Record<string, unknown>, preferred
 
 /**
  * Creates the organisation (POST /ngos, starts as "pending" until a platform admin approves it)
- * or updates it (PATCH /ngos/{id}). Fields marked "Not saved yet" are not sent.
+ * or updates it (PATCH /ngos/{id}), then uploads or removes the logo. If only the logo fails, the organisation
+ * is still saved and `logoError` says why.
  */
-export async function saveOrgProfile(profile: OrgProfile, ngoId: number | null): Promise<OrgProfileData> {
+export async function saveOrgProfile(
+  profile: OrgProfile,
+  ngoId: number | null,
+  logo: { file: File | null; remove: boolean },
+): Promise<OrgProfileData & { logoError: string | null }> {
   const body = {
     name: profile.name.trim(),
+    organisation_type: orNull(profile.type),
     description: orNull(profile.description),
     focus_areas: joinList(profile.areasOfActivity),
     service_areas: joinList(profile.serviceAreas),
+    contact_person: orNull(profile.contactPerson),
     email: orNull(profile.email),
     phone: orNull(profile.phone),
     website: orNull(profile.website),
     address: orNull(profile.officeAddress),
     state: orNull(profile.state),
+    standing_skills: joinList(profile.standingSkills),
+    typical_volunteers: Number(profile.typicalVolunteers) || null,
   };
-  const ngo =
+  let ngo =
     ngoId === null
       ? await createWithRegistrationNo(body, profile.registrationNo)
       : await api<NgoApi>(`/ngos/${ngoId}`, { method: "PATCH", json: body });
-  return { ngoId: ngo.ngo_id, status: ngo.status, profile: { ...profile, registrationNo: ngo.registration_no } };
+  let logoError: string | null = null;
+  try {
+    if (logo.file) ngo = await api<NgoApi>(`/ngos/${ngo.ngo_id}/logo`, { method: "PUT", file: logo.file });
+    else if (logo.remove && ngo.logo_updated_at) ngo = await api<NgoApi>(`/ngos/${ngo.ngo_id}/logo`, { method: "DELETE" });
+  } catch (e) {
+    logoError = errorMessage(e);
+  }
+  return {
+    ngoId: ngo.ngo_id,
+    status: ngo.status,
+    logoError,
+    profile: {
+      ...profile,
+      registrationNo: ngo.registration_no,
+      logoName: ngo.logo_updated_at ? "Organisation logo" : "",
+      logoUrl: logoUrlOf(ngo),
+    },
+  };
 }
 
 /* ---------------- projects list ---------------- */
@@ -229,11 +266,12 @@ const emptyDraft: ProjectDraft = {
   description: "",
   sessions: [emptySession],
   repeatWeekly: false,
+  repeatWeeks: 4,
   venue: "",
   area: AREAS[0],
   volunteersRequired: "",
   minExperience: EXPERIENCE_LEVELS[0].label,
-  language: LANGUAGES[0],
+  language: "",
   skills: [],
   additionalRequirements: "",
   requireApproval: true,
@@ -293,6 +331,9 @@ async function loadExisting(id: string, ngoId: number): Promise<{ draft: Project
       area,
       volunteersRequired: p.volunteers_needed ? String(p.volunteers_needed) : "",
       minExperience: EXPERIENCE_LEVELS.some((e) => e.label === experience) ? experience : emptyDraft.minExperience,
+      language: splitLanguages(p.language ?? "").join(", "),
+      additionalRequirements: p.additional_requirements ?? "",
+      requireApproval: p.require_approval ?? true,
       skills: skills.map((s) => s.skill_name),
     },
   };
@@ -343,6 +384,9 @@ function projectFields(draft: ProjectDraft) {
     end_date: dates.at(-1) ?? null,
     volunteers_needed: Number(draft.volunteersRequired) || null,
     min_experience_years: EXPERIENCE_LEVELS.find((e) => e.label === draft.minExperience)?.years ?? null,
+    language: orNull(draft.language),
+    additional_requirements: orNull(draft.additionalRequirements),
+    require_approval: draft.requireApproval,
   };
 }
 

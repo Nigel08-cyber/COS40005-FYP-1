@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle, Placeholder } from "@/components/ui/Card";
-import { TextArea, TextField } from "@/components/ui/Fields";
+import { Select, TextArea, TextField } from "@/components/ui/Fields";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ChipPicker, FieldLabel, FormSection, LabeledSelect, TimeSelect, toggle } from "@/components/staff/FormParts";
 import { ApprovalBanner, ComingSoonCard, NotSavedHint } from "@/components/staff/StaffNotices";
@@ -13,12 +13,32 @@ import { useStaff } from "@/components/staff/StaffShell";
 import { errorMessage, todayInMalaysia } from "@/lib/api/http";
 import { saveProject } from "@/lib/api/ngo";
 import { formatLongDate, formatShortDate, formatTime, formatTimeRange } from "@/lib/format";
+import { LANGUAGES_MAX_LENGTH, splitLanguages } from "@/lib/ngoOptions";
 import type { ProjectDraft, ProjectFormData, ProjectSession } from "@/lib/staffTypes";
 
 /** "08:00" -> "8:00 AM" (format.ts expects a full "date T time" value) */
 const time = (hhmm: string) => formatTime(`2000-01-01T${hhmm}`);
 
 const MAX_SESSIONS = 30;
+const REPEAT_WEEK_OPTIONS = [2, 3, 4, 5, 6, 8, 10, 12];
+
+const addDays = (date: string, days: number) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/** With "Repeat weekly" on, every date is copied to the same weekday in the following weeks. */
+function withWeeklyDates(d: ProjectDraft): ProjectDraft {
+  if (!d.repeatWeekly) return d;
+  const sessions = [...d.sessions];
+  for (const s of d.sessions) {
+    if (!s.date) continue;
+    for (let week = 1; week < d.repeatWeeks; week++) {
+      const date = addDays(s.date, week * 7);
+      if (sessions.some((x) => x.date === date && x.startTime === s.startTime)) continue;
+      sessions.push({ ...s, key: `weekly-${s.key}-${week}`, eventId: null, date, registered: 0 });
+    }
+  }
+  return { ...d, sessions };
+}
 
 type SessionErrors = Record<string, { date?: string; endTime?: string }>;
 type Errors = Partial<Record<"title" | "venue" | "volunteersRequired" | "coordinatorId", string>> & { sessions?: SessionErrors };
@@ -63,6 +83,8 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
   const { notify } = useStaff();
   const { options } = data;
   const [draft, setDraft] = useState(data.draft);
+  // Languages typed with "+ Add language" stay as chips even after being unticked
+  const [extraLanguages, setExtraLanguages] = useState<string[]>([]);
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState<Mode | null>(null);
@@ -76,6 +98,29 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
     setDraft((d) => ({ ...d, [key]: value }));
     if (key in errors) setErrors((e) => ({ ...e, [key]: undefined }));
   };
+  const languages = splitLanguages(draft.language);
+  const customLanguages = [...new Set([...extraLanguages, ...languages])].filter((l) => !options.languages.includes(l));
+  const setLanguages = (next: string[]) => {
+    const text = next.join(", ");
+    if (text.length > LANGUAGES_MAX_LENGTH) {
+      setFormError(`Languages can be at most ${LANGUAGES_MAX_LENGTH} characters in total.`);
+      return false;
+    }
+    setFormError(null);
+    set("language", text);
+    return true;
+  };
+  const addLanguage = (typed: string) => {
+    const known = [...options.languages, ...customLanguages];
+    const added = splitLanguages(typed).map((t) => known.find((k) => k.toLowerCase() === t.toLowerCase()) ?? t);
+    if (!setLanguages([...new Set([...languages, ...added])])) return;
+    setExtraLanguages((e) => [...new Set([...e, ...added.filter((l) => !options.languages.includes(l))])]);
+  };
+  const removeLanguage = (language: string) => {
+    setExtraLanguages((e) => e.filter((l) => l !== language));
+    setLanguages(languages.filter((l) => l !== language));
+  };
+
   // A saved time that is not on the hour stays selectable.
   const sessionTimeOptions = (current: string) =>
     [...new Set([...options.sessionTimes, current])].sort().map((t) => ({ value: t, label: time(t) }));
@@ -116,7 +161,12 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
   const save = async (mode: Mode) => {
     if (data.ngoId === null) return;
     setFormError(null);
-    const found = validate(draft, mode, options.coordinators.length > 0, data.draft.sessions);
+    const toSave = withWeeklyDates(draft);
+    if (toSave.sessions.length > MAX_SESSIONS) {
+      setFormError(`A project can have at most ${MAX_SESSIONS} dates. Repeat for fewer weeks or remove a date.`);
+      return;
+    }
+    const found = validate(toSave, mode, options.coordinators.length > 0, data.draft.sessions);
     setErrors(found);
     if (Object.keys(found).length) {
       const { sessions, ...fields } = found;
@@ -126,7 +176,7 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
     }
     setSaving(mode);
     try {
-      const { id } = await saveProject(draft, data.ngoId, mode, existing);
+      const { id } = await saveProject(toSave, data.ngoId, mode, existing);
       notify(
         mode === "draft"
           ? "Project saved as a draft."
@@ -136,6 +186,7 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
       );
       // Next keeps this page alive after leaving it, so start from an empty form next time.
       setDraft(data.draft);
+      setExtraLanguages([]);
       setErrors({});
       setSaving(null);
       router.push(existing || mode !== "draft" ? `/ngo/projects/${id}` : "/ngo/projects");
@@ -145,7 +196,8 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
     }
   };
 
-  const datedSessions = draft.sessions.filter((s) => s.date).sort((a, b) => `${a.date}${a.startTime}`.localeCompare(`${b.date}${b.startTime}`));
+  const plannedSessions = withWeeklyDates(draft).sessions;
+  const datedSessions = plannedSessions.filter((s) => s.date).sort((a, b) => `${a.date}${a.startTime}`.localeCompare(`${b.date}${b.startTime}`));
   const firstSession = datedSessions[0];
   const lastSession = datedSessions.at(-1);
   const summaryDate = !firstSession
@@ -268,16 +320,33 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
             >
               + Add another date
             </button>
-            <label className="group mt-3 flex w-fit items-center gap-2.5 text-xs text-ink-soft">
-              <input
-                type="checkbox"
-                checked={draft.repeatWeekly}
-                onChange={(e) => set("repeatWeekly", e.target.checked)}
-                className="size-4 rounded border-line-strong accent-brand"
-              />
-              <span className="group-hover:text-ink">Repeat weekly</span>
-              <NotSavedHint className="ml-0" />
-            </label>
+            <div className="mt-3 flex min-h-10 flex-wrap items-center gap-3">
+              <label className="group flex w-fit items-center gap-2.5 text-xs text-ink-soft">
+                <input
+                  type="checkbox"
+                  checked={draft.repeatWeekly}
+                  onChange={(e) => set("repeatWeekly", e.target.checked)}
+                  className="size-4 rounded border-line-strong accent-brand"
+                />
+                <span className="group-hover:text-ink">Repeat weekly</span>
+              </label>
+              {draft.repeatWeekly && (
+                <>
+                  <Select
+                    label="Repeat for how many weeks"
+                    className="w-36"
+                    value={String(draft.repeatWeeks)}
+                    onChange={(v) => set("repeatWeeks", Number(v))}
+                    options={REPEAT_WEEK_OPTIONS.map((w) => ({ value: String(w), label: `For ${w} weeks` }))}
+                  />
+                  <span className={plannedSessions.length > MAX_SESSIONS ? "text-xs text-danger" : "text-xs text-muted"}>
+                    {datedSessions.length
+                      ? `${datedSessions.length} dates in total${plannedSessions.length > MAX_SESSIONS ? ` (maximum ${MAX_SESSIONS})` : ""}`
+                      : "Choose a date first"}
+                  </span>
+                </>
+              )}
+            </div>
           </FormSection>
 
           <FormSection title="Location" hint="Shown to volunteers on the opportunity page">
@@ -297,7 +366,7 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
           </FormSection>
 
           <FormSection title="Volunteers & requirements">
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2">
               <TextField
                 id="volunteersRequired"
                 label="Volunteers required"
@@ -315,13 +384,22 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
                 onChange={(v) => set("minExperience", v)}
                 options={options.experienceLevels}
               />
-              <LabeledSelect
-                label="Language"
-                labelExtra={<NotSavedHint />}
-                value={draft.language}
-                onChange={(v) => set("language", v)}
-                options={options.languages}
+            </div>
+
+            <div className="mt-4">
+              <FieldLabel>
+                Languages <span className="font-normal text-muted">(optional)</span>
+              </FieldLabel>
+              <ChipPicker
+                items={[...options.languages, ...customLanguages]}
+                selected={languages}
+                onToggle={(l) => setLanguages(toggle(languages, l))}
+                addLabel="Add language"
+                onAdd={addLanguage}
+                removable={customLanguages}
+                onRemove={removeLanguage}
               />
+              <p className="mt-1.5 text-[11px] text-muted">Leave empty if any language is fine.</p>
             </div>
 
             <div className="mt-4">
@@ -337,7 +415,6 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
               <TextArea
                 id="additionalRequirements"
                 label="Additional requirements (free text)"
-                labelExtra={<NotSavedHint />}
                 placeholder="e.g. Must be comfortable lifting 10 kg, experience working with families"
                 value={draft.additionalRequirements}
                 onChange={(v) => set("additionalRequirements", v)}
@@ -346,7 +423,7 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
             </div>
           </FormSection>
 
-          <FormSection title="Application settings" badge={<NotSavedHint />}>
+          <FormSection title="Application settings">
             <div className="space-y-2.5">
               <SettingCheckbox
                 label="Volunteers must apply and be approved before registering"
@@ -355,6 +432,7 @@ export function ProjectForm({ data }: { data: ProjectFormData }) {
               />
               <SettingCheckbox
                 label="Generate AI volunteer recommendations after publishing"
+                hint={<NotSavedHint className="ml-0" />}
                 checked={draft.generateAiRecommendations}
                 onChange={(v) => set("generateAiRecommendations", v)}
               />
@@ -419,7 +497,17 @@ function SummaryRow({ label, value, title }: { label: string; value: string; tit
   );
 }
 
-function SettingCheckbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+function SettingCheckbox({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint?: React.ReactNode;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
   return (
     <label className="group flex w-fit items-center gap-2.5 text-sm text-ink-soft">
       <input
@@ -429,6 +517,7 @@ function SettingCheckbox({ label, checked, onChange }: { label: string; checked:
         className="size-4 rounded border-line-strong accent-brand"
       />
       <span className="group-hover:text-ink">{label}</span>
+      {hint}
     </label>
   );
 }

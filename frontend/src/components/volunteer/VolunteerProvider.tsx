@@ -138,8 +138,8 @@ export function VolunteerProvider({ children }: { children: React.ReactNode }) {
         let next: ApplicationStatus;
         let message = toastText[action];
         if (action === "apply") {
-          await applyToProject(id);
-          next = "pending";
+          next = await applyToProject(id);
+          if (next === "approved") message = "You're approved. Choose a date to register.";
         } else if (action === "withdraw") {
           await withdrawApplication(id);
           next = "none";

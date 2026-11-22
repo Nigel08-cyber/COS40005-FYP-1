@@ -7,8 +7,8 @@ All timestamps are naive UTC, as in schema.sql.
 from datetime import date, datetime, time, timezone
 
 from sqlalchemy import (
-    JSON, BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, Numeric, SmallInteger, String, Text,
-    Time,
+    JSON, BigInteger, Boolean, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, SmallInteger, String, Text,
+    Time, text,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -288,13 +288,20 @@ class Contribution(Base):
 
 
 class Certificate(Base):
+    """project_id NULL = all of the volunteer's projects (migrations/006). snapshot = what the certificate says, as issued."""
     __tablename__ = "certificate"
+    __table_args__ = (
+        Index("uq_certificate_overall", "user_id", "period", unique=True,
+              postgresql_where=text("project_id IS NULL"), sqlite_where=text("project_id IS NULL")),
+    )
     certificate_id: Mapped[int] = mapped_column(primary_key=True)
     verification_code: Mapped[str] = mapped_column(String(32), unique=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("volunteer_profile.user_id", ondelete="CASCADE"))
-    project_id: Mapped[int] = mapped_column(ForeignKey("project.project_id"))
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("project.project_id"), nullable=True)
     total_hours: Mapped[float] = mapped_column(Numeric(6, 2, asdecimal=False))
     issued_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    period: Mapped[str] = mapped_column(String(12), default="all")  # "all" or a year such as "2026"
+    snapshot: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
 
 
 class RefreshToken(Base):

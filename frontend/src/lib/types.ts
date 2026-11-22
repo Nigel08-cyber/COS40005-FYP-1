@@ -62,8 +62,14 @@ export interface Opportunity {
   summary: string;
   tasks: string[];
   preferredAvailability: string;
-  languages: Language[];
+  /** Empty = any language is fine */
+  languages: string[];
   experience: string;
+  /** Project language and extra requirements (only loaded on the detail page) */
+  languageText?: string;
+  additionalRequirements?: string;
+  /** The organisation's logo, if it has one (only loaded on the detail page) */
+  organisationLogoUrl?: string | null;
 }
 
 export interface Application {
@@ -97,9 +103,9 @@ export interface MonthlyHours {
 
 export interface Certificate {
   id: string;
+  code: string;
   title: string;
-  status: "ready" | "issued";
-  issuedOn?: string;
+  issuedOn: string;
 }
 
 export interface PastActivity {

@@ -49,7 +49,12 @@ export const EXPERIENCE_LEVELS: { label: string; years: number | null }[] = [
   { label: "At least 3 years", years: 3 },
 ];
 
-export const LANGUAGES = ["English, Bahasa Malaysia", "English", "Bahasa Malaysia", "Mandarin", "Tamil", "Any language"];
+export const LANGUAGES = ["English", "Bahasa Malaysia", "Mandarin", "Tamil"];
+/** The backend stores a project's languages as one comma-separated text of at most this length. */
+export const LANGUAGES_MAX_LENGTH = 80;
+/** "English, Mandarin" -> ["English", "Mandarin"]. The old "Any language" option now simply means none selected. */
+export const splitLanguages = (text: string) =>
+  [...new Set(text.split(",").map((l) => l.trim()))].filter((l) => l && l.toLowerCase() !== "any language");
 
 /** Index + 1 is the backend's `preferred_day` (1 = Monday .. 7 = Sunday). */
 export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];

@@ -28,7 +28,10 @@ export function Navbar() {
 
         <nav className="mx-auto flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
           {links.map((link) => {
-            const active = pathname === link.href || pathname.startsWith(`${link.href}/`);
+            const active =
+              pathname === link.href ||
+              pathname.startsWith(`${link.href}/`) ||
+              (link.href === "/dashboard" && pathname === "/certificates");
             return (
               <Link
                 key={link.href}

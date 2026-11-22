@@ -1,5 +1,7 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { CoordinatorApplicationsView } from "@/components/coordinator/views";
+import { PageSkeleton } from "@/components/volunteer/DataView";
 
 export const metadata: Metadata = { title: "Applications · Tandem" };
 
@@ -7,5 +9,9 @@ export const metadata: Metadata = { title: "Applications · Tandem" };
 export const instant = false;
 
 export default function Page() {
-  return <CoordinatorApplicationsView />;
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <CoordinatorApplicationsView />
+    </Suspense>
+  );
 }

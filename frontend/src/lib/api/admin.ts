@@ -204,6 +204,20 @@ export async function getAuditPeople(): Promise<AuditPeople> {
   };
 }
 
+/** The latest records with names, for the small activity card. */
+export async function getRecentAudit(limit = 5) {
+  const [rows, people] = await Promise.all([api<AuditEntry[]>(`/audit-logs?limit=${limit}`), getAuditPeople()]);
+  return { rows, names: people.names };
+}
+
+/** Up to the backend's maximum (200) records for the current filters, for Export log. */
+export async function getAuditExport({ action, userId }: { action: string; userId: number | null }) {
+  const query = new URLSearchParams({ limit: "200" });
+  if (action) query.set("action", action);
+  if (userId !== null) query.set("user_id", String(userId));
+  return api<AuditEntry[]>(`/audit-logs?${query}`);
+}
+
 /** One page, newest first. Asks for one extra row to know whether an older page exists. */
 export async function getAuditPage({ action, userId, page }: { action: string; userId: number | null; page: number }) {
   const query = new URLSearchParams({ limit: String(AUDIT_PAGE_SIZE + 1), offset: String(page * AUDIT_PAGE_SIZE) });

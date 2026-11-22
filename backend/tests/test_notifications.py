@@ -157,6 +157,37 @@ def test_event_change_notifies_registered_and_waitlisted(client, db_session, out
     assert sum(1 for m in outbox if m["subject"] == "Cancelled: Day 1") == 2
 
 
+def test_changing_time_or_venue_notifies_once_and_same_values_do_not(client, db_session, outbox):
+    ngo, ngo_id, pid, eid = setup_event(client, db_session, capacity=5)
+    v = register_for_event(client, ngo, pid, eid, "v@example.com")
+    uid = user_id_of(client, v)
+    same = {"start_datetime": "2026-11-01T09:00:00", "end_datetime": "2026-11-01T12:00:00"}
+    assert client.patch(f"/events/{eid}", json=same, headers=ngo).status_code == 200
+    assert not [r for r in rows(db_session, uid, "in_app") if r.type == n.UPDATE]
+    client.patch(f"/events/{eid}", json={"start_datetime": "2026-11-01T10:00:00"}, headers=ngo)
+    client.patch(f"/events/{eid}", json={"venue": "New hall"}, headers=ngo)
+    updates = [r for r in rows(db_session, uid, "in_app") if r.type == n.UPDATE]
+    assert len(updates) == 2 and updates[0].title == "Update: Day 1"
+    n.deliver_pending(db_session)
+    assert sum(1 for m in outbox if m["subject"] == "Update: Day 1") == 2
+
+
+def test_cancelling_an_event_notifies_once(client, db_session, outbox):
+    ngo, ngo_id, pid, eid = setup_event(client, db_session, capacity=5)
+    v = register_for_event(client, ngo, pid, eid, "v@example.com")
+    uid = user_id_of(client, v)
+    client.patch(f"/events/{eid}", json={"status": "cancelled"}, headers=ngo)
+    client.patch(f"/events/{eid}", json={"status": "cancelled"}, headers=ngo)
+    assert [r.title for r in rows(db_session, uid, "in_app") if r.type == n.UPDATE] == ["Cancelled: Day 1"]
+
+
+def test_closing_an_event_sends_no_update(client, db_session, outbox):
+    ngo, ngo_id, pid, eid = setup_event(client, db_session, capacity=5)
+    v = register_for_event(client, ngo, pid, eid, "v@example.com")
+    client.patch(f"/events/{eid}", json={"status": "completed"}, headers=ngo)
+    assert not [r for r in rows(db_session, user_id_of(client, v), "in_app") if r.type == n.UPDATE]
+
+
 def test_scheduler_disabled_in_tests():
     scheduler.start()
     assert scheduler._scheduler is None

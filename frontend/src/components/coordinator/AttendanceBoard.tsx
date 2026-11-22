@@ -42,8 +42,8 @@ const shownTime = (utc: string | null) => (utc ? formatTime(utcToLocal(utc)) : "
 const hhmm = (utc: string | null) => (utc ? utcToLocal(utc).slice(11, 16) : "");
 
 /** Wireframe 15a · Coordinator: event QR & live attendance. */
-export function AttendanceBoard({ events }: { events: StaffEvent[] }) {
-  const [eventId, setEventId] = useState(events[0]?.id ?? 0);
+export function AttendanceBoard({ events, initialEventId = null }: { events: StaffEvent[]; initialEventId?: number | null }) {
+  const [eventId, setEventId] = useState(events.some((e) => e.id === initialEventId) ? initialEventId! : (events[0]?.id ?? 0));
   const event = events.find((e) => e.id === eventId);
 
   if (!event) {

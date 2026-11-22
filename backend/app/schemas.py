@@ -503,10 +503,52 @@ class MonthlyHoursOut(BaseModel):
 class CertificateOut(BaseModel):
     certificate_id: int
     verification_code: str
-    project_id: int
-    project_title: str
+    project_id: int | None  # None = all of the volunteer's projects
+    project_title: str  # the certificate's title
     total_hours: float
     issued_at: datetime
+    period: str = "all"  # "all" or a year such as "2026"
+    project_count: int = 1
+
+
+class CertificateIn(BaseModel):
+    project_id: int | None = None  # None = all contributions
+    period: Literal["all", "year"] = "all"  # ignored for a single project
+
+
+class CertificateActivityOut(BaseModel):
+    title: str
+    date: date
+    hours: float
+    role: str
+
+
+class CertificateProjectOut(BaseModel):
+    project_id: int
+    title: str
+
+
+class CertificateSummaryOut(BaseModel):
+    """What a certificate with these options would say, and the one already issued for them."""
+    full_name: str
+    title: str
+    total_hours: float
+    hours_this_month: float
+    project_count: int
+    skills: list[str]
+    activities: list[CertificateActivityOut]
+    projects: list[CertificateProjectOut]  # every project the volunteer has verified hours on
+    existing: CertificateOut | None
+    up_to_date: bool  # False when the hours changed since the existing certificate was issued
+
+
+class CertificateVerifyOut(BaseModel):
+    """Public lookup: only what the certificate needs to prove, to protect the volunteer's privacy."""
+    volunteer_name: str
+    total_hours: float
+    project_count: int
+    issued_at: datetime
+    verification_code: str
 
 
 class ActivityOut(BaseModel):

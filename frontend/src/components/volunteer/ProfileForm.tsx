@@ -1,8 +1,9 @@
 "use client";
 
 import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "motion/react";
+import Image from "next/image";
 import { useEffect, useState } from "react";
-import { FileField } from "@/components/staff/FormParts";
+import { ImageField, usePendingImage } from "@/components/staff/FormParts";
 import { AnimatedHeight } from "@/components/ui/AnimatedHeight";
 import { Badge, SkillTag } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -11,7 +12,7 @@ import { Chip, Select, TextArea, TextField } from "@/components/ui/Fields";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { errorMessage } from "@/lib/api/http";
-import { saveVolunteerProfile } from "@/lib/api/volunteer";
+import { getProfilePhotoUrl, saveVolunteerProfile } from "@/lib/api/volunteer";
 import { cx } from "@/lib/format";
 import type {
   AvailabilitySlot,
@@ -79,6 +80,31 @@ export function ProfileForm({
   // Skills / languages the volunteer typed in themselves are added to the chip list
   const [extra, setExtra] = useState<Record<ListKey, string[]>>({ skills: [], languages: [], interests: [] });
   const [saving, setSaving] = useState(false);
+  const photo = usePendingImage();
+  const [savedPhotoUrl, setSavedPhotoUrl] = useState<string | null>(null);
+  const shownPhoto = photo.url ?? (photo.removed ? null : savedPhotoUrl);
+
+  // The saved photo needs the access token, so it is fetched and shown through a temporary URL
+  useEffect(() => {
+    if (!initialProfile.photoName) return;
+    let cancelled = false;
+    getProfilePhotoUrl()
+      .then((url) => {
+        if (cancelled && url) URL.revokeObjectURL(url);
+        else if (!cancelled) setSavedPhotoUrl(url);
+      })
+      .catch(() => undefined); // the rest of the profile still works without the image
+    return () => {
+      cancelled = true;
+    };
+  }, [initialProfile.photoName]);
+
+  useEffect(
+    () => () => {
+      if (savedPhotoUrl) URL.revokeObjectURL(savedPhotoUrl);
+    },
+    [savedPhotoUrl],
+  );
 
   const dirty = JSON.stringify(profile) !== JSON.stringify(saved);
   const set = <K extends keyof VolunteerProfile>(key: K, value: VolunteerProfile[K]) =>
@@ -108,16 +134,17 @@ export function ProfileForm({
   const save = async () => {
     setSaving(true);
     try {
-      const result = await saveVolunteerProfile(profile);
+      const result = await saveVolunteerProfile(profile, { file: photo.file, remove: photo.removed });
+      if (!result.photoError) {
+        if (photo.file) setSavedPhotoUrl(await getProfilePhotoUrl().catch(() => null));
+        else if (photo.removed) setSavedPhotoUrl(null);
+      }
+      photo.reset();
       setProfile(result.profile);
       setSaved(result.profile);
       setExtra({ skills: [], languages: [], interests: [] });
       setEditing(false);
-      notify(
-        result.skipped.length
-          ? `Profile saved. Skills not in our list yet, so not saved: ${result.skipped.join(", ")}`
-          : "Profile saved.",
-      );
+      notify(result.photoError ? `Profile saved, but the photo was not: ${result.photoError}` : "Profile saved.");
     } catch (e) {
       notify(errorMessage(e));
     } finally {
@@ -128,6 +155,7 @@ export function ProfileForm({
   const cancel = () => {
     setProfile(saved);
     setExtra({ skills: [], languages: [], interests: [] });
+    photo.reset();
     setEditing(false);
     if (dirty) notify("Changes discarded.");
   };
@@ -199,12 +227,19 @@ export function ProfileForm({
                     value={profile.phone}
                     onChange={(v) => set("phone", v)}
                   />
-                  <FileField
+                  <ImageField
                     label="Profile photo"
                     placeholder="Upload image"
-                    accept="image/*"
                     fileName={profile.photoName}
-                    onChange={(name) => set("photoName", name)}
+                    previewUrl={shownPhoto}
+                    error={photo.error}
+                    onSelect={(file) => {
+                      if (photo.select(file)) set("photoName", file.name);
+                    }}
+                    onRemove={() => {
+                      photo.remove();
+                      set("photoName", "");
+                    }}
                   />
                 </>
               ) : (
@@ -212,7 +247,21 @@ export function ProfileForm({
                   <ReadValue label="Full name" value={profile.fullName} />
                   <ReadValue label="Email" value={profile.email} />
                   <ReadValue label="Phone" value={profile.phone} />
-                  <ReadValue label="Profile photo" value={profile.photoName} empty="No photo uploaded" />
+                  {shownPhoto ? (
+                    <div>
+                      <p className="mb-1 text-xs text-muted">Profile photo</p>
+                      <Image
+                        src={shownPhoto}
+                        alt={`${profile.fullName}'s profile photo`}
+                        width={64}
+                        height={64}
+                        unoptimized
+                        className="size-16 rounded-full border border-line object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <ReadValue label="Profile photo" value="" empty="No photo uploaded" />
+                  )}
                 </>
               )}
             </div>

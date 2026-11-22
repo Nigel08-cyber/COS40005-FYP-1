@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.certificates import snapshot_of
 from app.database import get_db
 from app.deps import get_current_user, require_roles, require_volunteer
 from app.images import read_image
@@ -239,7 +240,8 @@ def my_stats(db: Session = Depends(get_db), user: User = Depends(require_volunte
     contributed = set(db.scalars(select(Contribution.project_id).where(*_counted(user.user_id))))
     completed = set(db.scalars(select(Project.project_id).where(
         Project.project_id.in_(list(contributed)), Project.status == "completed"))) if contributed else set()
-    certified = set(db.scalars(select(Certificate.project_id).where(Certificate.user_id == user.user_id)))
+    issued = list(db.scalars(select(Certificate.project_id).where(Certificate.user_id == user.user_id)))
+    certified = {p for p in issued if p is not None}
     upcoming = db.scalar(select(func.count()).select_from(Registration).join(Event, Event.event_id == Registration.event_id).where(
         Registration.user_id == user.user_id, Registration.status == "registered", Event.status == "active",
         Event.start_datetime >= now, Event.start_datetime < now + timedelta(days=7))) or 0
@@ -250,7 +252,7 @@ def my_stats(db: Session = Depends(get_db), user: User = Depends(require_volunte
     return VolunteerStatsOut(
         total_hours=float(total), verified_hours=float(verified), hours_this_month=float(this_month),
         projects_completed=len(completed), upcoming_this_week=upcoming, skills_contributed=skills,
-        certificates=len(certified), certificates_ready=len(completed - certified))
+        certificates=len(issued), certificates_ready=len(completed - certified))
 
 
 @router.get("/me/hours", response_model=list[MonthlyHoursOut])
@@ -275,10 +277,15 @@ def my_hours(by: str = Query("month", pattern="^month$"), months: int = Query(6,
 
 @router.get("/me/certificates", response_model=list[CertificateOut])
 def my_certificates(db: Session = Depends(get_db), user: User = Depends(require_volunteer)):
-    rows = db.execute(select(Certificate, Project.title).join(Project, Project.project_id == Certificate.project_id)
-                      .where(Certificate.user_id == user.user_id).order_by(Certificate.issued_at.desc())).all()
-    return [CertificateOut(certificate_id=c.certificate_id, verification_code=c.verification_code, project_id=c.project_id,
-                           project_title=t, total_hours=c.total_hours, issued_at=c.issued_at) for c, t in rows]
+    rows = db.scalars(select(Certificate).where(Certificate.user_id == user.user_id)
+                      .order_by(Certificate.issued_at.desc(), Certificate.certificate_id.desc())).all()
+    out = []
+    for c in rows:
+        snap = snapshot_of(db, c)
+        out.append(CertificateOut(certificate_id=c.certificate_id, verification_code=c.verification_code, project_id=c.project_id,
+                                  project_title=snap["title"], total_hours=c.total_hours, issued_at=c.issued_at, period=c.period,
+                                  project_count=snap["project_count"]))
+    return out
 
 
 @router.get("/me/activities", response_model=list[ActivityOut])

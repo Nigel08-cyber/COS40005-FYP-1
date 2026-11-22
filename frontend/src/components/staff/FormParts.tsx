@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
+import Image from "next/image";
 import { useEffect, useId, useRef, useState } from "react";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { Chip, Select } from "@/components/ui/Fields";
@@ -348,72 +349,141 @@ export function RemovableChips({ items, onRemove }: { items: string[]; onRemove:
   );
 }
 
-/** Upload box that only keeps the file name for now — uploading needs the backend. */
-export function FileField({
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const IMAGE_MAX_BYTES = 1024 * 1024; // backend limit
+
+/**
+ * An image chosen in a form but not uploaded yet. The upload happens when the form is saved,
+ * so Cancel can simply forget it.
+ */
+export function usePendingImage() {
+  const [pending, setPending] = useState<{ file: File; url: string } | null>(null);
+  const [removed, setRemoved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const url = useRef<string | null>(null);
+
+  const replaceUrl = (next: string | null) => {
+    if (url.current) URL.revokeObjectURL(url.current);
+    url.current = next;
+  };
+  useEffect(
+    () => () => {
+      if (url.current) URL.revokeObjectURL(url.current);
+    },
+    [],
+  );
+
+  return {
+    file: pending?.file ?? null,
+    url: pending?.url ?? null,
+    removed,
+    error,
+    /** Returns false (and sets `error`) when the file cannot be uploaded. */
+    select: (file: File) => {
+      const problem = !IMAGE_TYPES.includes(file.type)
+        ? "Use a PNG, JPEG or WebP image."
+        : file.size > IMAGE_MAX_BYTES
+          ? "The image must be 1 MB or smaller."
+          : null;
+      setError(problem);
+      if (problem) return false;
+      const next = URL.createObjectURL(file);
+      replaceUrl(next);
+      setPending({ file, url: next });
+      setRemoved(false);
+      return true;
+    },
+    remove: () => {
+      replaceUrl(null);
+      setPending(null);
+      setRemoved(true);
+      setError(null);
+    },
+    reset: () => {
+      replaceUrl(null);
+      setPending(null);
+      setRemoved(false);
+      setError(null);
+    },
+  };
+}
+
+/** Image upload box with a small preview and a remove button. */
+export function ImageField({
   label,
   placeholder,
   fileName,
-  onChange,
-  labelExtra,
-  accept = "image/png,image/jpeg",
+  previewUrl,
+  error,
+  onSelect,
+  onRemove,
 }: {
   label: string;
   placeholder: string;
   fileName: string;
-  onChange: (name: string) => void;
-  /** Rendered after the label, e.g. a "Not saved yet" tag */
-  labelExtra?: React.ReactNode;
-  accept?: string;
+  previewUrl: string | null;
+  error?: string | null;
+  onSelect: (file: File) => void;
+  onRemove: () => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
-
-  const remove = () => {
-    // Clear the browser's selection too, so the same file can be chosen again.
-    if (input.current) input.current.value = "";
-    onChange("");
-  };
+  const errorId = useId();
 
   return (
-    <div className="relative">
-      <label className="block">
-        <FieldLabel>
-          {label}
-          {labelExtra}
-        </FieldLabel>
-        <input
-          ref={input}
-          type="file"
-          accept={accept}
-          className="sr-only"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) onChange(file.name);
-          }}
-        />
-        <span
-          className={cx(
-            "flex h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-line-strong bg-surface pl-3 text-sm hover:border-ink/30 hover:bg-canvas",
-            fileName ? "pr-10" : "pr-3",
-          )}
-        >
-          <span className={cx("truncate", fileName ? "text-ink" : "text-faint")}>{fileName || placeholder}</span>
-          {!fileName && (
-            <svg viewBox="0 0 16 16" fill="none" className="size-4 shrink-0 text-muted" aria-hidden>
-              <path d="M8 11V3M5 6l3-3 3 3M3 13h10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          )}
-        </span>
-      </label>
-      {fileName && (
-        <button
-          type="button"
-          aria-label={`Remove ${fileName}`}
-          title="Remove file"
-          onClick={remove}
-          className="absolute bottom-2 right-2 flex size-6 items-center justify-center rounded-full text-muted hover:bg-danger hover:text-white focus-visible:bg-danger focus-visible:text-white focus-visible:outline-none"
-        >
-          ×
-        </button>
+    <div>
+      <div className="relative">
+        <label className="block">
+          <FieldLabel>{label}</FieldLabel>
+          <input
+            type="file"
+            accept={IMAGE_TYPES.join(",")}
+            aria-invalid={!!error}
+            aria-describedby={error ? errorId : undefined}
+            className="peer sr-only"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // Clear the browser's selection so the same file can be chosen again.
+              e.target.value = "";
+              if (file) onSelect(file);
+            }}
+          />
+          <span
+            className={cx(
+              "flex h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border bg-surface pl-3 text-sm hover:border-ink/30 hover:bg-canvas peer-focus-visible:border-brand peer-focus-visible:ring-4 peer-focus-visible:ring-brand/10",
+              error ? "border-danger" : "border-line-strong",
+              fileName ? "pr-10" : "pr-3",
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {previewUrl && (
+                <Image src={previewUrl} alt="" width={24} height={24} unoptimized className="size-6 shrink-0 rounded object-cover" />
+              )}
+              <span className={cx("truncate", fileName ? "text-ink" : "text-faint")}>{fileName || placeholder}</span>
+            </span>
+            {!fileName && (
+              <svg viewBox="0 0 16 16" fill="none" className="size-4 shrink-0 text-muted" aria-hidden>
+                <path d="M8 11V3M5 6l3-3 3 3M3 13h10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            )}
+          </span>
+        </label>
+        {fileName && (
+          <button
+            type="button"
+            aria-label={`Remove ${fileName}`}
+            title="Remove image"
+            onClick={onRemove}
+            className="absolute bottom-2 right-2 flex size-6 items-center justify-center rounded-full text-muted hover:bg-danger hover:text-white focus-visible:bg-danger focus-visible:text-white focus-visible:outline-none"
+          >
+            ×
+          </button>
+        )}
+      </div>
+      {error ? (
+        <p id={errorId} role="alert" className="pt-1 text-xs text-danger">
+          {error}
+        </p>
+      ) : (
+        <p className="pt-1 text-[11px] text-muted">PNG, JPEG or WebP, up to 1 MB</p>
       )}
     </div>
   );

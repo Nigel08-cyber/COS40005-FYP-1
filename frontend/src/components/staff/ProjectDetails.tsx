@@ -243,6 +243,16 @@ export function ProjectDetails({ data }: { data: ProjectDetailData }) {
               </div>
               <Row label="Minimum experience" value={project.minExperience} />
               <Row label="Preferred availability" value={project.preferredAvailability} />
+              <Row label="Language" value={project.language || "Any"} />
+              <Row label="Applications" value={project.requireApproval ? "Approval required" : "Approved automatically"} />
+              {project.additionalRequirements && (
+                <div className="py-2.5">
+                  <dt className="text-xs text-muted">Additional requirements</dt>
+                  <dd className="mt-1 whitespace-pre-line break-words text-xs leading-relaxed text-ink-soft [overflow-wrap:anywhere]">
+                    {project.additionalRequirements}
+                  </dd>
+                </div>
+              )}
               <div className="py-2.5">
                 <dt className="text-xs text-muted">Required skills</dt>
                 <dd className="mt-1.5 flex flex-wrap gap-1.5">

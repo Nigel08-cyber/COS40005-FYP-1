@@ -6,7 +6,10 @@ import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { downloadCertificatePdf } from "@/lib/api/certificates";
 import type { PendingFeedback } from "@/lib/api/feedback";
+import { errorMessage } from "@/lib/api/http";
+import { downloadCsv } from "@/lib/csv";
 import { cx, daysBetween, formatShortDate, formatTime } from "@/lib/format";
 import type { Certificate, ContributionRecord, MonthlyHours, Opportunity } from "@/lib/types";
 import { CHECK_IN_WINDOW_DAYS } from "./MyActivities";
@@ -26,6 +29,7 @@ export function WelcomeHeader() {
 const UPCOMING_LIMIT = 2;
 const RECOMMENDED_LIMIT = 2;
 const RATE_LIMIT = 3;
+const CERTIFICATE_LIMIT = 3;
 
 export function UpcomingCard({ opportunities, today }: { opportunities: Opportunity[]; today: string }) {
   const { statusOf } = useVolunteer();
@@ -80,7 +84,15 @@ export function UpcomingCard({ opportunities, today }: { opportunities: Opportun
 }
 
 export function ContributionHistory({ records }: { records: ContributionRecord[] }) {
-  const { notify } = useVolunteer();
+  const downloadSummary = () => {
+    const total = records.reduce((sum, r) => sum + r.hours, 0);
+    downloadCsv("tandem-contribution-summary.csv", [
+      ["Activity", "Date", "Hours", "Role"],
+      ...records.map((r) => [r.activity, r.date, r.hours, r.role]),
+      ["Total", "", Number(total.toFixed(2)), ""],
+    ]);
+  };
+
   return (
     <Card className="p-5">
       <div className="flex items-start justify-between gap-3">
@@ -88,7 +100,7 @@ export function ContributionHistory({ records }: { records: ContributionRecord[]
           <CardTitle>Contribution history</CardTitle>
           <p className="text-xs text-muted">Activity · Date · Hours · Role</p>
         </div>
-        <Button variant="outline" onClick={() => notify("Summary download will be available once data is connected.")}>
+        <Button variant="outline" disabled={!records.length} onClick={downloadSummary}>
           Download summary
         </Button>
       </div>
@@ -252,42 +264,48 @@ export function RecommendedCard({ opportunities }: { opportunities: Opportunity[
 
 export function CertificatesCard({ certificates }: { certificates: Certificate[] }) {
   const { notify } = useVolunteer();
-  const [generated, setGenerated] = useState<string[]>([]);
+  const [downloading, setDownloading] = useState<string | null>(null);
+
+  const download = async (c: Certificate) => {
+    setDownloading(c.id);
+    try {
+      await downloadCertificatePdf(Number(c.id), c.code);
+    } catch (e) {
+      notify(errorMessage(e));
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   return (
     <Card className="p-5">
-      <CardTitle>Certificates & achievements</CardTitle>
+      <div className="flex items-center justify-between gap-3">
+        <CardTitle>Certificates & achievements</CardTitle>
+        <Link href="/certificates" className="group shrink-0 rounded text-xs font-medium text-brand hover:text-brand-hover">
+          View all{" "}
+          <span className="inline-block transition-transform duration-200 group-hover:translate-x-0.5">→</span>
+        </Link>
+      </div>
       <div className="mt-3 space-y-3">
-        {certificates.map((c) => {
-          const ready = c.status === "issued" || generated.includes(c.id);
-          return (
-            <div key={c.id} className="flex items-center gap-3 rounded-lg border border-line p-3">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-canvas text-[10px] font-medium text-muted">
-                PDF
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{c.title}</p>
-                <p className="text-xs text-muted">{c.issuedOn ?? (ready ? "Generated just now" : "Ready")}</p>
-              </div>
-              {ready ? (
-                <Button size="sm" onClick={() => notify("PDF download will be available once data is connected.")}>
-                  Download
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    // TODO(backend): ask the API to generate the certificate PDF
-                    setGenerated((g) => [...g, c.id]);
-                    notify("Certificate generated.");
-                  }}
-                >
-                  Generate
-                </Button>
-              )}
+        {certificates.slice(0, CERTIFICATE_LIMIT).map((c) => (
+          <div key={c.id} className="flex items-center gap-3 rounded-lg border border-line p-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-canvas text-[10px] font-medium text-muted">
+              PDF
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{c.title}</p>
+              <p className="text-xs text-muted">{c.issuedOn}</p>
             </div>
-          );
-        })}
+            <Button size="sm" loading={downloading === c.id} onClick={() => download(c)}>
+              Download
+            </Button>
+          </div>
+        ))}
+        {certificates.length === 0 && (
+          <Button href="/certificates" variant="outline" className="w-full">
+            Generate a certificate
+          </Button>
+        )}
       </div>
       <p className="mt-3 text-[11px] text-muted">Each certificate has a verification code for authenticity.</p>
     </Card>

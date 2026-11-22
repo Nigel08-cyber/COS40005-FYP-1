@@ -1,14 +1,26 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Badge, type Tone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { Select } from "@/components/ui/Fields";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { type AuditEntry, type AuditPeople, AUDIT_FILTERS, auditActionLabel, getAuditPage } from "@/lib/api/admin";
+import { useStaff } from "@/components/staff/StaffShell";
+import {
+  type AuditEntry,
+  type AuditPeople,
+  AUDIT_FILTERS,
+  auditActionLabel,
+  getAuditExport,
+  getAuditPage,
+  getRecentAudit,
+} from "@/lib/api/admin";
 import { errorMessage, utcToLocal } from "@/lib/api/http";
+import { downloadCsv } from "@/lib/csv";
 import { cx, formatLongDate, formatShortDate, formatTime } from "@/lib/format";
+import { useAsync } from "@/lib/useAsync";
 
 function result(entry: AuditEntry): { tone: Tone; label: string } {
   const status = entry.details?.status;
@@ -21,6 +33,8 @@ const target = (e: AuditEntry) => (e.entity_type ? `${e.entity_type.replace(/_/g
 
 /** System admin: a read-only record of who changed what, newest first. */
 export function AuditLogPage({ people }: { people: AuditPeople }) {
+  const { notify } = useStaff();
+  const [exporting, setExporting] = useState(false);
   const [action, setAction] = useState("");
   const [userId, setUserId] = useState("");
   const [page, setPage] = useState(0);
@@ -51,9 +65,41 @@ export function AuditLogPage({ people }: { people: AuditPeople }) {
     setSelectedId(null);
   };
 
+  const exportLog = async () => {
+    setExporting(true);
+    try {
+      const all = await getAuditExport({ action, userId: userId ? Number(userId) : null });
+      downloadCsv("tandem-audit-log.csv", [
+        ["Time (Malaysia)", "User", "Activity", "Target", "Result", "HTTP status", "IP address", "Technical name"],
+        ...all.map((e) => [
+          utcToLocal(e.created_at.slice(0, 19)).replace("T", " "),
+          who(e),
+          auditActionLabel(e.action),
+          target(e),
+          result(e).label,
+          e.details?.status ?? "",
+          e.ip_address ?? "",
+          e.action,
+        ]),
+      ]);
+    } catch (e) {
+      notify(errorMessage(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl">
-      <PageHeader title="Audit log" subtitle="A record of who did what on the platform. It cannot be edited." />
+      <PageHeader
+        title="Audit log"
+        subtitle="A record of who did what on the platform. It cannot be edited."
+        actions={
+          <Button variant="outline" loading={exporting} disabled={!rows.length} title="Exports up to the latest 200 records" onClick={exportLog}>
+            Export log
+          </Button>
+        }
+      />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
         <div className="min-w-0">
@@ -174,6 +220,55 @@ export function AuditLogPage({ people }: { people: AuditPeople }) {
         </aside>
       </div>
     </div>
+  );
+}
+
+/** The latest platform activity, with a link to the full audit log. */
+export function RecentActivityCard({ className }: { className?: string }) {
+  const { data, error, reload } = useAsync(() => getRecentAudit(5));
+
+  return (
+    <Card className={cx("p-5", className)}>
+      <div className="flex items-center justify-between gap-3">
+        <CardTitle>Recent activity</CardTitle>
+        <Link href="/admin/audit-log" className="rounded text-xs font-medium text-brand hover:text-brand-hover">
+          View audit log →
+        </Link>
+      </div>
+      {error ? (
+        <div className="mt-3 text-center">
+          <p className="text-sm text-ink-soft">{error}</p>
+          <Button size="sm" className="mt-2" onClick={reload}>
+            Try again
+          </Button>
+        </div>
+      ) : !data ? (
+        <div className="mt-3 h-24 animate-pulse rounded-lg bg-line" aria-busy="true" aria-label="Loading" />
+      ) : data.rows.length === 0 ? (
+        <p className="mt-3 text-sm text-muted">No activity recorded yet.</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-line">
+          {data.rows.map((e) => {
+            const local = utcToLocal(e.created_at.slice(0, 19));
+            const r = result(e);
+            return (
+              <li key={e.log_id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5 text-sm">
+                <span className="min-w-0">
+                  <span className="font-medium text-ink">
+                    {e.user_id ? (data.names[e.user_id] ?? `User #${e.user_id}`) : "Not signed in"}
+                  </span>
+                  <span className="text-ink-soft"> · {auditActionLabel(e.action)}</span>
+                </span>
+                <span className="flex items-center gap-2 text-xs text-muted">
+                  {formatShortDate(local)} · {formatTime(local)}
+                  <Badge tone={r.tone}>{r.label}</Badge>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
   );
 }
 

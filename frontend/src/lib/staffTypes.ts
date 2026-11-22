@@ -17,25 +17,23 @@ export type NgoStatus = "pending" | "active" | "suspended";
 
 export interface OrgProfile {
   name: string;
-  /** Not stored by the backend yet */
   type: string;
   description: string;
-  /** Not stored by the backend yet (no upload endpoint) */
+  /** Shown in the upload box; empty when there is no logo */
   logoName: string;
+  /** The saved logo, empty when there is none */
+  logoUrl: string;
   /** Required when the organisation is created; cannot be changed afterwards */
   registrationNo: string;
   areasOfActivity: string[];
   state: string;
   serviceAreas: string[];
-  /** Not stored by the backend yet */
   contactPerson: string;
   email: string;
   phone: string;
   website: string;
   officeAddress: string;
-  /** Not stored by the backend yet */
   standingSkills: string[];
-  /** Not stored by the backend yet */
   typicalVolunteers: string;
 }
 
@@ -84,22 +82,21 @@ export interface ProjectDraft {
   description: string;
   /** Every date and time of the project */
   sessions: ProjectSession[];
-  /** Not stored by the backend yet */
+  /** On save, each date is copied to the same weekday for `repeatWeeks` weeks in total */
   repeatWeekly: boolean;
+  repeatWeeks: number;
   venue: string;
   area: string;
   volunteersRequired: string;
   /** Label from EXPERIENCE_LEVELS */
   minExperience: string;
-  /** Not stored by the backend yet */
   language: string;
   /** Skill names (from GET /skills) */
   skills: string[];
-  /** Not stored by the backend yet */
   additionalRequirements: string;
-  /** Not stored by the backend yet */
+  /** False: applications are approved automatically */
   requireApproval: boolean;
-  /** Not stored by the backend yet */
+  /** Not stored by the backend yet (AI matching is Part B) */
   generateAiRecommendations: boolean;
 }
 
@@ -215,6 +212,8 @@ export interface ApplicationItem {
   /** False while the backend only sends the volunteer's user id */
   hasName: boolean;
   email: string | null;
+  /** From the volunteer's profile; null when they have not filled it in */
+  yearsExperience: number | null;
   /** null = not provided by the backend */
   skills: string[] | null;
   /** "YYYY-MM-DD" (Malaysia), null when not provided */
@@ -253,6 +252,9 @@ export interface ProjectDetail {
   volunteersNeeded: number | null;
   minExperience: string;
   preferredAvailability: string;
+  language: string;
+  additionalRequirements: string;
+  requireApproval: boolean;
   skills: string[];
   /** "YYYY-MM-DD" */
   created: string;

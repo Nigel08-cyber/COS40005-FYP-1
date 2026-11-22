@@ -37,7 +37,9 @@ class Settings(BaseSettings):
     checkin_early_minutes: int = 30  # check-in opens this long before the event starts
     checkout_grace_minutes: int = 180  # check-out closes this long after the event ends
     min_stay_seconds: int = 60  # a second scan sooner than this after check-in is treated as a double scan
-    trust_proxy_headers: bool = False  # true behind Tailscale Funnel / a reverse proxy: audit log reads X-Forwarded-For
+    trust_proxy_headers: bool = False  # true behind Tailscale Funnel / a reverse proxy: audit log and rate limit read X-Forwarded-For
+    rate_limit_enabled: bool = True
+    auth_rate_limit: str = "10/minute"  # per IP, separately for POST /auth/login and POST /auth/password-reset
 
     def config_problems(self) -> list[str]:
         """Things that must not reach production. ENVIRONMENT=production turns them into a refusal to start."""

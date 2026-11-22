@@ -9,5 +9,7 @@ PyJWT>=2.9
 apscheduler>=3.10,<4
 tzdata>=2024.1
 pwdlib[argon2]>=0.2
+slowapi>=0.1.9
+reportlab>=4.4
 # dev / tests
 pytest>=8

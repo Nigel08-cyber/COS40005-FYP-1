@@ -56,7 +56,8 @@ export function StaffShell({
   /** Roles that may open these pages; anyone else is sent to their own home page. */
   allowedRoles: AccountRole[];
   homeHref: string;
-  topLinks: StaffLink[];
+  /** Leave out to show only the sidebar (on small screens its links become a scrolling row) */
+  topLinks?: StaffLink[];
   sideTitle: string;
   sideLinks: StaffLink[];
   children: React.ReactNode;
@@ -95,16 +96,28 @@ export function StaffShell({
       <header className="sticky top-0 z-40 border-b border-line bg-surface/90 backdrop-blur">
         <div className="flex h-14 items-center gap-4 px-4 sm:px-6">
           <Logo href={homeHref} />
-          <nav className="mx-auto flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
-            {topLinks.map((link) => (
-              <NavItem key={link.label} link={link} active={isActive(pathname, link)} layoutId="staff-top-active" />
-            ))}
-          </nav>
-          <div className="flex shrink-0 items-center gap-1">
+          {topLinks && (
+            <nav className="mx-auto flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
+              {topLinks.map((link) => (
+                <NavItem key={link.label} link={link} active={isActive(pathname, link)} layoutId="staff-top-active" />
+              ))}
+            </nav>
+          )}
+          <div className={cx("flex shrink-0 items-center gap-1", !topLinks && "ml-auto")}>
             <NotificationBell enabled={!!sessionUser} audience="staff" />
             <StaffUserMenu user={user} />
           </div>
         </div>
+        {!topLinks && (
+          <nav
+            aria-label={sideTitle}
+            className="flex gap-1 overflow-x-auto overflow-y-hidden border-t border-line px-4 py-1.5 [scrollbar-width:none] sm:px-6 lg:hidden"
+          >
+            {sideLinks.map((link) => (
+              <NavItem key={link.label} link={link} active={isActive(pathname, link)} layoutId="staff-mobile-active" />
+            ))}
+          </nav>
+        )}
       </header>
 
       <div className="flex flex-1">
