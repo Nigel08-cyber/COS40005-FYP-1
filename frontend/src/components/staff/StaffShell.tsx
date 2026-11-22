@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Logo } from "@/components/ui/Logo";
 import { SLIDE_SPRING } from "@/components/ui/MotionProvider";
+import { NotificationBell } from "@/components/ui/NotificationBell";
 import { PageSkeleton } from "@/components/volunteer/DataView";
 import { type AccountRole, logOut } from "@/lib/api/auth";
 import { getMyOrganisationName } from "@/lib/api/ngo";
@@ -99,7 +100,10 @@ export function StaffShell({
               <NavItem key={link.label} link={link} active={isActive(pathname, link)} layoutId="staff-top-active" />
             ))}
           </nav>
-          <StaffUserMenu user={user} />
+          <div className="flex shrink-0 items-center gap-1">
+            <NotificationBell enabled={!!sessionUser} audience="staff" />
+            <StaffUserMenu user={user} />
+          </div>
         </div>
       </header>
 

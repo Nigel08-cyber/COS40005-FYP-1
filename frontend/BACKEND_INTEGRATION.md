@@ -18,6 +18,7 @@ still needs to add. Endpoints are listed in `backend/README.md`.
 | QR check-in / check-out, coordinator attendance | `src/lib/api/attendance.ts` | ✅ Connected — the camera needs HTTPS (or localhost) |
 | Volunteer feedback, coordinator feedback results | `src/lib/api/feedback.ts` | ✅ Connected |
 | Volunteer hours review on project details | `src/lib/api/contributions.ts` | ✅ Connected |
+| Notification bell (all signed-in roles) | `src/lib/api/notifications.ts`, `components/ui/NotificationBell.tsx` | ✅ Connected — the unread count refreshes every 30 s |
 
 Search the code for `NotSavedHint`, `ComingSoonCard`, `TODO(backend)` and `TODO(frontend)` to find every
 open item.
@@ -204,8 +205,7 @@ Fields and blocks below are visible on the pages but marked **"Not saved yet"** 
 - Project details, Volunteers and Team pages have no wireframe yet; they follow the style of the other
   NGO pages. Update them when the wireframes exist.
 - Nav links still without a page are greyed out as "Soon": AI recommendations, Reports, coordinator
-  Dashboard and admin Overview. The notification bell, certificate page (16a) and AI recommendation review
-  (16b) are not started.
+  Dashboard and admin Overview. The certificate page (16a) and AI recommendation review (16b) are not started.
 - Admin "Change role" and "Invite user" only show a notice until the backend has those APIs.
 
 ## 6. Running and deploying
