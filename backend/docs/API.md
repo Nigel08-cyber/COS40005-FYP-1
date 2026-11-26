@@ -131,6 +131,7 @@ Generated from the code by `python -m scripts.export_api_docs`. Interactive vers
 |---|---|---|---|---|---|
 | `GET` | `/skills` | - | 200 list[SkillOut] | - | The shared pick-list. Skills a volunteer typed in themselves (is_custom) are not listed. |
 | `POST` | `/skills` | SkillIn | 201 SkillOut | - | System Admin only: add a skill to the pick-list. |
+| `GET` | `/volunteers` | - | 200 list[VolunteerDirectoryOut] | `limit` (default 500, max 1000) | NGO admins, coordinators and the System Admin: every active volunteer (name, skills, years of experience, city/state; no email or phone). |
 | `GET` | `/me/profile` | - | 200 ProfileOut | - | Get Profile |
 | `PUT` | `/me/profile` | ProfileIn | 200 ProfileOut | - | Fields left out are unchanged; a list that is sent (even empty) replaces the stored list. |
 | `PATCH` | `/me/profile` | ProfileIn | 200 ProfileOut | - | Fields left out are unchanged; a list that is sent (even empty) replaces the stored list. |

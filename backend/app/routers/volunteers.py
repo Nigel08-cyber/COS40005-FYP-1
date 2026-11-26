@@ -1,5 +1,6 @@
 """Volunteer profile and history (backlog item 20): /me/profile, /skills, /me/contributions, /me/stats,
-/me/hours, /me/certificates, /me/activities. All /me routes need a volunteer_profile."""
+/me/hours, /me/certificates, /me/activities. All /me routes need a volunteer_profile.
+GET /volunteers is the directory NGO staff search to find volunteers."""
 from collections import defaultdict
 from datetime import date, timedelta
 
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.certificates import snapshot_of
 from app.database import get_db
-from app.deps import get_current_user, require_roles, require_volunteer
+from app.deps import COORDINATOR, NGO_ADMIN, get_current_user, require_roles, require_volunteer
 from app.images import read_image
 from app.models import (
     Availability, Certificate, Contribution, Event, Project, ProjectRequiredSkill, Registration, Skill, User,
@@ -17,13 +18,38 @@ from app.models import (
 )
 from app.schemas import (
     ActivityOut, AvailabilityIO, CertificateOut, ContributionOut, LanguageIO, MonthlyHoursOut, ProfileIn,
-    ProfileOut, QualificationOut, SkillIn, SkillOut, VolunteerSkillOut, VolunteerStatsOut,
+    ProfileOut, QualificationOut, SkillIn, SkillOut, VolunteerDirectoryOut, VolunteerSkillOut, VolunteerStatsOut,
 )
 
 router = APIRouter(tags=["volunteers"])
 
 _SCALARS = ("date_of_birth", "bio", "preferred_activity", "experience_summary", "years_experience",
             "city", "state", "latitude", "longitude", "max_travel_km", "volunteering_frequency", "preferred_time_of_day")
+
+
+# ---------- directory for NGO staff ----------
+
+@router.get("/volunteers", response_model=list[VolunteerDirectoryOut])
+def volunteer_directory(
+    limit: int = Query(500, ge=1, le=1000),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(NGO_ADMIN, COORDINATOR)),
+):
+    """NGO admins, coordinators and the System Admin: every active volunteer, sorted by name, so staff can find
+    people beyond those who already applied. Only name, skills, experience and city/state are shared."""
+    rows = db.execute(
+        select(User, VolunteerProfile).join(VolunteerProfile, VolunteerProfile.user_id == User.user_id)
+        .where(User.account_status == "active").order_by(User.full_name, User.user_id).limit(limit)
+    ).all()
+    skills: dict[int, list[str]] = defaultdict(list)
+    if rows:
+        for uid, name in db.execute(
+            select(VolunteerSkill.user_id, Skill.skill_name).join(Skill, Skill.skill_id == VolunteerSkill.skill_id)
+            .where(VolunteerSkill.user_id.in_([u.user_id for u, _ in rows])).order_by(Skill.skill_name)
+        ):
+            skills[uid].append(name)
+    return [VolunteerDirectoryOut(user_id=u.user_id, full_name=u.full_name, skills=skills[u.user_id],
+                                  years_experience=p.years_experience, city=p.city, state=p.state) for u, p in rows]
 
 
 # ---------- skills lookup ----------

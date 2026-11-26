@@ -249,7 +249,7 @@ function StaffUserMenu({ user }: { user: StaffUser }) {
     setLeaving(true);
     await logOut();
     // Full page load clears all in-memory state; "replace" keeps Back from returning here
-    window.location.replace("/login");
+    window.location.replace("/login?mode=login");
   };
 
   return (

@@ -384,6 +384,17 @@ class VolunteerSkillOut(VolunteerSkillIO):
     skill_name: str
 
 
+class VolunteerDirectoryOut(BaseModel):
+    """GET /volunteers for NGO staff: only what helps find people. No email, phone or exact location;
+    staff see the email of volunteers who applied to their projects through the applications API."""
+    user_id: int
+    full_name: str
+    skills: list[str]
+    years_experience: int | None
+    city: str | None
+    state: str | None
+
+
 class CustomSkillIn(BaseModel):
     """A skill the volunteer typed in themselves (not in the pick-list)."""
     skill_name: str = Field(min_length=1, max_length=80)

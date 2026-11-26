@@ -1,8 +1,8 @@
 /*
   Data for the Project Coordinator workspace (wireframe 23a): My projects, Volunteers, Applications and Assignments.
-  The backend has no volunteer directory, so the volunteer pool is everyone who applied to the coordinator's projects.
+  The Volunteers page also loads GET /volunteers, so it lists everyone on Tandem, not only applicants.
 */
-import { api, utcToLocal } from "@/lib/api/http";
+import { ApiError, api, utcToLocal } from "@/lib/api/http";
 import { type ProjectApi, getApplications, getEvents } from "@/lib/api/projects";
 import type { ApplicationItem, ProjectStatus } from "@/lib/staffTypes";
 
@@ -32,6 +32,44 @@ export interface WorkspaceProject {
 export interface CoordinatorWorkspace {
   projects: WorkspaceProject[];
   applications: ApplicationItem[];
+}
+
+/** A volunteer from GET /volunteers (no contact details). */
+export interface DirectoryVolunteer {
+  id: number;
+  name: string;
+  skills: string[];
+  years: number | null;
+  /** "City, State", or "" when not filled in */
+  location: string;
+}
+
+interface DirectoryApi {
+  user_id: number;
+  full_name: string;
+  skills: string[];
+  years_experience: number | null;
+  city: string | null;
+  state: string | null;
+}
+
+/** Every active volunteer on Tandem, for NGO staff (coordinator Volunteers page). */
+export async function getVolunteerDirectory(): Promise<DirectoryVolunteer[]> {
+  let rows: DirectoryApi[];
+  try {
+    rows = await api<DirectoryApi[]>("/volunteers");
+  } catch (e) {
+    // A backend without this endpoint yet: the page still works with the volunteers who applied
+    if (e instanceof ApiError && e.status === 404) return [];
+    throw e;
+  }
+  return rows.map((r) => ({
+    id: r.user_id,
+    name: r.full_name,
+    skills: r.skills,
+    years: r.years_experience,
+    location: [r.city, r.state].filter(Boolean).join(", "),
+  }));
 }
 
 export const localNow = () => utcToLocal(new Date().toISOString().slice(0, 19));

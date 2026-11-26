@@ -8,7 +8,7 @@ import { ProgressBar } from "@/components/ui/ProgressBar";
 import { formatLongDate, formatShortDate, formatTimeRange } from "@/lib/format";
 import { downloadIcs } from "@/lib/ics";
 import type { Opportunity } from "@/lib/types";
-import { PrimaryAction, StatusBadge } from "./OpportunityStatus";
+import { NO_OPEN_DATES, PrimaryAction, StatusBadge, hasOpenDate } from "./OpportunityStatus";
 import { useVolunteer } from "./VolunteerProvider";
 
 /** Right column of the project details page (wireframe 11b). */
@@ -21,22 +21,24 @@ export function DetailSidebar({ opportunity: o }: { opportunity: Opportunity }) 
   const dates = o.sessions ?? [];
   const multiple = dates.length > 1;
   const canChoose = status === "approved" || status === "registered" || status === "waitlisted";
+  const open = hasOpenDate(o);
 
   return (
     <aside className="space-y-4">
       <Card className="p-5">
         <div className="flex items-start justify-between gap-2">
-          <p className="font-semibold">{multiple ? `${dates.length} dates` : formatLongDate(o.start)}</p>
+          <p className="font-semibold">{multiple ? `${dates.length} dates` : open ? formatLongDate(o.start) : NO_OPEN_DATES}</p>
           <StatusBadge opportunity={o} />
         </div>
         <p className="mt-0.5 text-xs text-muted">
           {multiple
-            ? `${formatShortDate(dates[0].start)} – ${formatShortDate(dates.at(-1)!.start)}`
-            : formatTimeRange(o.start, o.end)}{" "}
-          · {o.area}
+            ? `${formatShortDate(dates[0].start)} – ${formatShortDate(dates.at(-1)!.start)} · ${o.area}`
+            : open
+              ? `${formatTimeRange(o.start, o.end)} · ${o.area}`
+              : "The organiser has not opened a date for registration. Check back later."}
         </p>
 
-        {!multiple && (
+        {!multiple && open && (
           <>
             <div className="mb-1.5 mt-4 flex justify-between text-xs">
               <span className="font-medium">Spots filled</span>
@@ -59,7 +61,7 @@ export function DetailSidebar({ opportunity: o }: { opportunity: Opportunity }) 
           ) : (
             <PrimaryAction opportunity={o} size="lg" wording="long" />
           )}
-          {!multiple && (
+          {!multiple && open && (
             <Button variant="outline" size="lg" className="w-full" onClick={() => downloadIcs(o)}>
               Add to calendar (.ics)
             </Button>

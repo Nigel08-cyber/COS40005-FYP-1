@@ -13,6 +13,14 @@ const statusBadges: Partial<Record<ApplicationStatus, { tone: Tone; label: strin
   waitlisted: { tone: "neutral", label: "Waitlisted" },
 };
 
+/**
+ * False when no date is open for registration (none added yet, or all closed). The backend then sends the
+ * project's whole day as the time, so the pages show "No open dates yet" instead of that time.
+ */
+export const hasOpenDate = (o: Opportunity) => o.eventId != null;
+
+export const NO_OPEN_DATES = "No open dates yet";
+
 /** Badge for the volunteer's status, or "Full" when there is no status and no spots left. */
 export function StatusBadge({ opportunity, short = false }: { opportunity: Opportunity; short?: boolean }) {
   const { statusOf, registeredCount } = useVolunteer();
@@ -32,7 +40,11 @@ export function StatusBadge({ opportunity, short = false }: { opportunity: Oppor
           transition={{ duration: 0.25 }}
         >
           <Badge tone={badge.tone}>
-            {short && status === "approved" ? "Approved · register to confirm" : badge.label}
+            {short && status === "approved"
+              ? hasOpenDate(opportunity)
+                ? "Approved · register to confirm"
+                : "Approved · waiting for a date"
+              : badge.label}
           </Badge>
         </motion.span>
       )}
@@ -56,12 +68,14 @@ export function PrimaryAction({
   const status = statusOf(opportunity.id);
   const full = registeredCount(opportunity) >= opportunity.volunteersNeeded;
   const long = wording === "long";
+  const open = hasOpenDate(opportunity);
 
   const config = (() => {
     switch (status) {
       case "pending":
         return { label: long ? "Withdraw application" : "Withdraw", variant: "danger-outline", action: "withdraw" } as const;
       case "approved":
+        if (!open) return { label: NO_OPEN_DATES, variant: "outline", action: null } as const;
         return full
           ? ({ label: "Event full", variant: "outline", action: null } as const)
           : ({ label: long ? "Register for event" : "Register", variant: "brand", action: "register" } as const);
@@ -70,7 +84,8 @@ export function PrimaryAction({
       case "waitlisted":
         return { label: "Leave waitlist", variant: "outline", action: "leaveWaitlist" } as const;
       default:
-        return full
+        // Applying does not need a date; joining a waitlist does
+        return full && open
           ? ({ label: "Join waitlist", variant: "outline", action: "joinWaitlist" } as const)
           : ({ label: long ? "Apply to volunteer" : "Apply", variant: "primary", action: "apply" } as const);
     }

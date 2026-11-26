@@ -10,7 +10,7 @@ import { daysBetween, formatLongDate, formatTimeRange, weekdayIndex } from "@/li
 import { downloadIcs } from "@/lib/ics";
 import type { Opportunity, PastActivity } from "@/lib/types";
 import { ActivityRow } from "./ActivityRow";
-import { PrimaryAction, StatusBadge } from "./OpportunityStatus";
+import { NO_OPEN_DATES, PrimaryAction, StatusBadge, hasOpenDate } from "./OpportunityStatus";
 import { useVolunteer } from "./VolunteerProvider";
 
 type Tab = "upcoming" | "applications" | "past";
@@ -21,6 +21,7 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const CHECK_IN_WINDOW_DAYS = 1;
 
 export function meta(o: Opportunity) {
+  if (!hasOpenDate(o)) return [NO_OPEN_DATES, o.area].filter(Boolean).join(" · ");
   return `${DAYS[weekdayIndex(o.start)]} · ${formatTimeRange(o.start, o.end)} · ${o.area}`;
 }
 

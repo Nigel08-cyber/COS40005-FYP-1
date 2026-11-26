@@ -35,7 +35,10 @@ export function useSessionGuard(allowed: AccountRole[]) {
     let cancelled = false;
     restoreSession().then((u) => {
       if (cancelled) return;
-      if (!u) window.location.replace(rememberReturnPath() ? "/login?mode=login" : "/login");
+      if (!u) {
+        rememberReturnPath();
+        window.location.replace("/login?mode=login");
+      }
       else if (!allowedKey.split(",").includes(u.role)) window.location.replace(homeFor(u.role));
       else setUser(u);
     });

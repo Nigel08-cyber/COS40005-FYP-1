@@ -8,7 +8,8 @@ import { Card, CardTitle } from "@/components/ui/Card";
 import { Chip, Select } from "@/components/ui/Fields";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useStaff } from "@/components/staff/StaffShell";
-import { type CoordinatorWorkspace, approvedCount, skillMatch } from "@/lib/api/coordinator";
+import { type CoordinatorWorkspace, type DirectoryVolunteer, approvedCount, skillMatch } from "@/lib/api/coordinator";
+import { errorMessage } from "@/lib/api/http";
 import { decideApplication } from "@/lib/api/projects";
 import { cx } from "@/lib/format";
 import type { ApplicationItem, ApplicationStatus } from "@/lib/staffTypes";
@@ -21,7 +22,9 @@ type Sort = "match" | "name" | "experience";
 interface PoolVolunteer {
   id: number;
   name: string;
+  /** Only known for volunteers who applied to one of your projects */
   email: string | null;
+  location: string;
   skills: string[];
   years: number | null;
   applications: ApplicationItem[];
@@ -37,8 +40,16 @@ const STATUS: Record<ApplicationStatus | "none", { tone: Tone; label: string }> 
 
 const toggled = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
 
-/** Wireframe 23a-2 · Search the volunteers who applied to your projects and approve suitable people for a project. */
-export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWorkspace; initialProjectId: string | null }) {
+/** Wireframe 23a-2 · Search every volunteer on Tandem: approve people who applied, invite the others (coming soon). */
+export function VolunteersPage({
+  data,
+  directory,
+  initialProjectId,
+}: {
+  data: CoordinatorWorkspace;
+  directory: DirectoryVolunteer[];
+  initialProjectId: string | null;
+}) {
   const { notify } = useStaff();
   const assignable = data.projects.filter((p) => p.status === "active");
   const [selected, setSelected] = useState<number[]>([]);
@@ -60,6 +71,7 @@ export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWo
   const [sort, setSort] = useState<Sort>("match");
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [approvingId, setApprovingId] = useState<number | null>(null);
 
   const project = assignable.find((p) => p.id === projectId) ?? null;
   const required = useMemo(
@@ -67,16 +79,22 @@ export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWo
     [data.projects, projectId],
   );
 
+  // Everyone on Tandem, joined with their applications to your projects (which also give their email)
   const pool = useMemo(() => {
-    const byId = new Map<number, PoolVolunteer>();
+    const byId = new Map<number, PoolVolunteer>(
+      directory.map((d) => [d.id, { ...d, email: null, applications: [] }]),
+    );
     for (const a of applications) {
       const v = byId.get(a.volunteerId);
-      if (v) v.applications.push(a);
-      else {
+      if (v) {
+        v.applications.push(a);
+        v.email ??= a.email;
+      } else {
         byId.set(a.volunteerId, {
           id: a.volunteerId,
           name: a.volunteer,
           email: a.email,
+          location: "",
           skills: a.skills ?? [],
           years: a.yearsExperience,
           applications: [a],
@@ -84,7 +102,7 @@ export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWo
       }
     }
     return [...byId.values()];
-  }, [applications]);
+  }, [directory, applications]);
 
   const allSkills = useMemo(() => [...new Set(pool.flatMap((v) => v.skills))].sort(), [pool]);
   const applicationFor = (v: PoolVolunteer) => v.applications.find((a) => a.projectId === projectId) ?? null;
@@ -93,7 +111,7 @@ export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWo
     const q = query.trim().toLowerCase();
     const list = pool.filter((v) => {
       const status = v.applications.find((a) => a.projectId === projectId)?.status ?? "none";
-      if (q && ![v.name, v.email ?? "", ...v.skills].join(" ").toLowerCase().includes(q)) return false;
+      if (q && ![v.name, v.email ?? "", v.location, ...v.skills].join(" ").toLowerCase().includes(q)) return false;
       if (skills.length && !skills.every((s) => v.skills.includes(s))) return false;
       if ((v.years ?? 0) < Number(experience)) return false;
       if (statusFilter && status !== statusFilter) return false;
@@ -125,6 +143,22 @@ export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWo
     setPage(0);
   };
 
+  const approveOne = async (a: ApplicationItem) => {
+    setApprovingId(a.id);
+    try {
+      const r = await decideApplication(a.id, "approved");
+      setApplications((list) =>
+        list.map((x) => (x.id === a.id ? { ...x, status: r.status, decidedOn: r.decidedOn, decidedBy: "you" } : x)),
+      );
+      setSelected((list) => list.filter((x) => x !== a.id));
+      notify(`${a.volunteer} approved. They can now register for sessions.`);
+    } catch (e) {
+      notify(errorMessage(e));
+    } finally {
+      setApprovingId(null);
+    }
+  };
+
   const approveSelected = async () => {
     setBusy(true);
     let done = 0;
@@ -149,7 +183,7 @@ export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWo
     <div className="mx-auto max-w-6xl">
       <PageHeader
         title="Volunteers"
-        subtitle="Search volunteers who applied to your projects, then approve suitable people"
+        subtitle="Find volunteers on Tandem. Approve people who applied, or invite others to your project."
         actions={
           <Button variant="primary" disabled={!selected.length} loading={busy} onClick={approveSelected}>
             Approve selected ({selected.length})
@@ -194,7 +228,7 @@ export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWo
               type="search"
               value={query}
               onChange={(e) => filter(setQuery)(e.target.value)}
-              placeholder="Name, email or skill..."
+              placeholder="Name, skill or city..."
               className="h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-sm outline-none placeholder:text-faint hover:border-ink/30 focus:border-brand focus:ring-4 focus:ring-brand/10"
             />
           </div>
@@ -302,7 +336,7 @@ export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWo
                           </span>
                           <div className="min-w-0">
                             <p className="font-medium text-ink">{v.name}</p>
-                            <p className="truncate text-xs text-muted">{v.email}</p>
+                            <p className="truncate text-xs text-muted">{v.email ?? v.location}</p>
                           </div>
                         </div>
                       </td>
@@ -323,8 +357,25 @@ export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWo
                       <td className="whitespace-nowrap px-4 py-2.5 text-ink-soft">
                         {required.length ? `${skillMatch(v.skills, required)} / ${required.length}` : "—"}
                       </td>
-                      <td className="px-4 py-2.5">
-                        <Badge tone={status.tone}>{status.label}</Badge>
+                      <td className="whitespace-nowrap px-4 py-2.5">
+                        {canApprove ? (
+                          <Button
+                            size="sm"
+                            variant="brand"
+                            loading={approvingId === application.id}
+                            disabled={busy || (approvingId !== null && approvingId !== application.id)}
+                            onClick={() => approveOne(application)}
+                          >
+                            Approve
+                          </Button>
+                        ) : application ? (
+                          <Badge tone={status.tone}>{status.label}</Badge>
+                        ) : (
+                          // The backend has no invitation API yet
+                          <Button size="sm" variant="outline" onClick={() => notify("Inviting volunteers is coming soon.")}>
+                            Invite
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -332,7 +383,7 @@ export function VolunteersPage({ data, initialProjectId }: { data: CoordinatorWo
                 {rows.length === 0 && (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-sm text-muted">
-                      {pool.length ? "No volunteers match these filters." : "No volunteers have applied to your projects yet."}
+                      {pool.length ? "No volunteers match these filters." : "No volunteers have joined Tandem yet."}
                     </td>
                   </tr>
                 )}

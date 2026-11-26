@@ -207,3 +207,7 @@ export const correctTimes = (eventId: number, userId: number, date: string, chec
 /** Marks the event as finished: its QR code stops working. */
 export const closeEvent = (eventId: number) =>
   api(`/events/${eventId}`, { method: "PATCH", json: { status: "completed" } });
+
+/** Opens a closed event again: its QR code works again (scans are still limited to the event time). */
+export const reopenEvent = (eventId: number) =>
+  api(`/events/${eventId}`, { method: "PATCH", json: { status: "active" } });

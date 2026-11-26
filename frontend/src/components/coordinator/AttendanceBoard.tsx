@@ -22,6 +22,7 @@ import {
   getEventRoster,
   manualCheckIn,
   markAbsent,
+  reopenEvent,
   rotateEventQr,
   staffEventLabel,
 } from "@/lib/api/attendance";
@@ -44,7 +45,10 @@ const hhmm = (utc: string | null) => (utc ? utcToLocal(utc).slice(11, 16) : "");
 /** Wireframe 15a · Coordinator: event QR & live attendance. */
 export function AttendanceBoard({ events, initialEventId = null }: { events: StaffEvent[]; initialEventId?: number | null }) {
   const [eventId, setEventId] = useState(events.some((e) => e.id === initialEventId) ? initialEventId! : (events[0]?.id ?? 0));
-  const event = events.find((e) => e.id === eventId);
+  // Closing or reopening is kept here, so switching to another session and back still shows the right state
+  const [statuses, setStatuses] = useState<Record<number, StaffEvent["status"]>>({});
+  const found = events.find((e) => e.id === eventId);
+  const event = found && { ...found, status: statuses[found.id] ?? found.status };
 
   if (!event) {
     return (
@@ -69,12 +73,32 @@ export function AttendanceBoard({ events, initialEventId = null }: { events: Sta
     ) : null;
 
   // key: switching session starts with a clean QR code, roster and edit state
-  return <Board key={event.id} event={event} picker={picker} />;
+  return (
+    <Board
+      key={event.id}
+      event={event}
+      picker={picker}
+      onStatus={(status) => setStatuses((s) => ({ ...s, [event.id]: status }))}
+    />
+  );
 }
 
-function Board({ event, picker }: { event: StaffEvent; picker: React.ReactNode }) {
+function Board({
+  event,
+  picker,
+  onStatus,
+}: {
+  event: StaffEvent;
+  picker: React.ReactNode;
+  onStatus: (status: StaffEvent["status"]) => void;
+}) {
   const { notify } = useStaff();
-  const [closed, setClosed] = useState(event.status !== "active");
+  const [status, setStatus] = useState(event.status);
+  const closed = status !== "active";
+  const changeStatus = (next: StaffEvent["status"]) => {
+    setStatus(next);
+    onStatus(next);
+  };
   const [qr, setQr] = useState<EventQr | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -175,8 +199,18 @@ function Board({ event, picker }: { event: StaffEvent; picker: React.ReactNode }
   const close = async () => {
     try {
       await closeEvent(event.id);
-      setClosed(true);
+      changeStatus("completed");
       notify("Event closed. The QR code no longer works.");
+    } catch (e) {
+      notify(errorMessage(e));
+    }
+  };
+
+  const reopen = async () => {
+    try {
+      await reopenEvent(event.id);
+      changeStatus("active");
+      notify("Event reopened. The QR code works again.");
     } catch (e) {
       notify(errorMessage(e));
     }
@@ -219,9 +253,17 @@ function Board({ event, picker }: { event: StaffEvent; picker: React.ReactNode }
             <Button variant="outline" disabled={!rows.length} onClick={downloadCsv}>
               Download attendance
             </Button>
-            {closed ? (
+            {status === "completed" ? (
+              <ConfirmButton
+                label="Reopen event"
+                question="Reopen this event? The QR code will work again."
+                confirmLabel="Reopen event"
+                tone="neutral"
+                onConfirm={reopen}
+              />
+            ) : closed ? (
               <Button variant="primary" disabled>
-                Event closed
+                Event cancelled
               </Button>
             ) : (
               <ConfirmButton

@@ -32,7 +32,7 @@ export function UserMenu() {
     await logOut();
     // Full page load (not a client-side push): clears all in-memory state, and
     // "replace" stops the Back button from returning to the signed-in pages.
-    window.location.replace("/login");
+    window.location.replace("/login?mode=login");
   };
 
   return (

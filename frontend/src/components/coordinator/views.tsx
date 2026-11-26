@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { ProjectDetails, ProjectNotFound } from "@/components/staff/ProjectDetails";
 import { DataView } from "@/components/volunteer/DataView";
 import { getStaffEvents } from "@/lib/api/attendance";
-import { getCoordinatorWorkspace } from "@/lib/api/coordinator";
+import { getCoordinatorWorkspace, getVolunteerDirectory } from "@/lib/api/coordinator";
 import { getApplications, getCoordinatedProjects, getProjectDetail } from "@/lib/api/projects";
 import { AssignmentsPage } from "./AssignmentsPage";
 import { AttendanceBoard } from "./AttendanceBoard";
@@ -53,8 +53,8 @@ export function CoordinatorProjectView({ id }: { id: string }) {
 export function CoordinatorVolunteersView() {
   const initialProjectId = useSearchParams().get("project");
   return (
-    <DataView load={getCoordinatorWorkspace}>
-      {(data) => <VolunteersPage data={data} initialProjectId={initialProjectId} />}
+    <DataView load={() => Promise.all([getCoordinatorWorkspace(), getVolunteerDirectory()])}>
+      {([data, directory]) => <VolunteersPage data={data} directory={directory} initialProjectId={initialProjectId} />}
     </DataView>
   );
 }
