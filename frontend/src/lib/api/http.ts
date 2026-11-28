@@ -29,7 +29,7 @@ function detailOf(data: unknown, status: number) {
   return status >= 500 ? "The server had a problem. Please try again in a moment." : "Something went wrong.";
 }
 
-export async function api<T>(path: string, init: { method?: string; json?: unknown } = {}): Promise<T> {
+async function send(path: string, init: { method?: string; json?: unknown; file?: File }) {
   const token = await getAccessToken();
   if (!token) throw new ApiError(401, "Your session has ended. Please sign in again.");
   let res: Response;
@@ -39,8 +39,9 @@ export async function api<T>(path: string, init: { method?: string; json?: unkno
       headers: {
         Authorization: `Bearer ${token}`,
         ...(init.json !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(init.file ? { "Content-Type": init.file.type } : {}),
       },
-      body: init.json !== undefined ? JSON.stringify(init.json) : undefined,
+      body: init.file ?? (init.json !== undefined ? JSON.stringify(init.json) : undefined),
       cache: "no-store",
       credentials: "same-origin",
     });
@@ -51,7 +52,23 @@ export async function api<T>(path: string, init: { method?: string; json?: unkno
     const data = await res.json().catch(() => null);
     throw new ApiError(res.status, detailOf(data, res.status));
   }
+  return res;
+}
+
+/** JSON request. `file` sends the raw file as the body (the photo and logo uploads). */
+export async function api<T>(path: string, init: { method?: string; json?: unknown; file?: File } = {}): Promise<T> {
+  const res = await send(path, init);
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+}
+
+/** Downloads a protected file; null when it does not exist. */
+export async function apiBlob(path: string) {
+  try {
+    return await (await send(path, {})).blob();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
 }
 
 /* ---------- time: the database stores naive UTC, the screens show Malaysia time (UTC+8) ---------- */
@@ -62,10 +79,20 @@ function pad(n: number) {
   return String(n).padStart(2, "0");
 }
 
+/** Milliseconds for an API time. Extra microsecond digits are dropped because not every phone browser parses them. */
+export function utcMs(utc: string) {
+  return new Date(`${utc.slice(0, 19)}Z`).getTime();
+}
+
 /** "2026-10-17T01:00:00" (UTC from the API) -> "2026-10-17T09:00" (Malaysia local time) */
 export function utcToLocal(utc: string) {
-  const d = new Date(new Date(`${utc}Z`).getTime() + MYT_OFFSET_MS);
+  const d = new Date(utcMs(utc) + MYT_OFFSET_MS);
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+/** Malaysia local "YYYY-MM-DD" + "HH:mm" -> naive UTC "YYYY-MM-DDTHH:mm:00" (what the backend stores). */
+export function localToUtc(date: string, hhmm: string) {
+  return new Date(`${date}T${hhmm}:00+08:00`).toISOString().slice(0, 19);
 }
 
 /** Today's date in Malaysia as "YYYY-MM-DD". */

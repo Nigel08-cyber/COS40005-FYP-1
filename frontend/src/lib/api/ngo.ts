@@ -3,12 +3,10 @@
   connected to the FastAPI backend (backend/README.md lists the endpoints).
   Project details, application review and team members live in projects.ts (shared with coordinators).
   Call these from the browser (through <DataView>) because the access token only exists there.
-  Fields the backend does not store yet are kept in the forms and marked "Not saved yet"
-  (see BACKEND_INTEGRATION.md, section 4).
+  The AI recommendations switch is the only form field the backend does not store yet (Part B).
 */
-import { api, shortDay, todayInMalaysia, utcToLocal } from "@/lib/api/http";
+import { ApiError, api, errorMessage, localToUtc, shortDay, todayInMalaysia, utcToLocal } from "@/lib/api/http";
 import {
-  type EventApi,
   type ProjectApi,
   categoryLabel,
   coordinatorOptions,
@@ -16,21 +14,20 @@ import {
   getEvents,
   getMembers,
   getMyNgo,
-  pickSession,
   toListItem,
   type NgoApi,
 } from "@/lib/api/projects";
 import {
   AREAS,
   CATEGORIES,
-  DAYS,
   EXPERIENCE_LEVELS,
   LANGUAGES,
+  splitLanguages,
   ORG_ACTIVITIES,
   ORG_TYPES,
+  SESSION_TIMES,
   STANDING_SKILLS,
   STATES,
-  TIMES,
 } from "@/lib/ngoOptions";
 import type {
   ExistingProject,
@@ -41,6 +38,7 @@ import type {
   ProjectDraft,
   ProjectDraftItem,
   ProjectFormData,
+  ProjectSession,
   ProjectListItem,
   ProjectsData,
 } from "@/lib/staffTypes";
@@ -70,12 +68,6 @@ const orNull = (s: string) => (s.trim() ? s.trim() : null);
 
 const categoryCode = (label: string) => CATEGORIES.find((c) => c.label === label)?.code ?? null;
 
-/** Malaysia local "YYYY-MM-DD" + "HH:mm" -> naive UTC "YYYY-MM-DDTHH:mm:00" (what the backend stores). */
-function localToUtc(date: string, hhmm: string) {
-  const utc = new Date(`${date}T${hhmm}:00+08:00`);
-  return utc.toISOString().slice(0, 19);
-}
-
 /** Name of the signed-in user's organisation ("" when none) — for the nav bar user menu. */
 export async function getMyOrganisationName() {
   return (await getMyNgo())?.name ?? "";
@@ -88,6 +80,7 @@ const emptyProfile: OrgProfile = {
   type: ORG_TYPES[0],
   description: "",
   logoName: "",
+  logoUrl: "",
   registrationNo: "",
   areasOfActivity: [],
   state: "Selangor",
@@ -105,6 +98,10 @@ export function getOrgProfileOptions(): OrgProfileOptions {
   return { types: ORG_TYPES, activities: ORG_ACTIVITIES, states: STATES, skills: STANDING_SKILLS };
 }
 
+/** The logo endpoint is public; logo_updated_at makes the browser load a new image after a change. */
+const logoUrlOf = (ngo: NgoApi) =>
+  ngo.logo_updated_at ? `/api/ngos/${ngo.ngo_id}/logo?v=${encodeURIComponent(ngo.logo_updated_at)}` : "";
+
 export async function getOrgProfile(): Promise<OrgProfileData> {
   const ngo = await getMyNgo();
   if (!ngo) return { ngoId: null, status: null, profile: emptyProfile };
@@ -114,40 +111,106 @@ export async function getOrgProfile(): Promise<OrgProfileData> {
     profile: {
       ...emptyProfile,
       name: ngo.name,
+      type: ngo.organisation_type ?? emptyProfile.type,
       description: ngo.description ?? "",
+      logoName: ngo.logo_updated_at ? "Organisation logo" : "",
+      logoUrl: logoUrlOf(ngo),
       registrationNo: ngo.registration_no,
       areasOfActivity: splitList(ngo.focus_areas),
       state: ngo.state ?? "",
       serviceAreas: splitList(ngo.service_areas),
+      contactPerson: ngo.contact_person ?? "",
       email: ngo.email ?? "",
       phone: ngo.phone ?? "",
       website: ngo.website ?? "",
       officeAddress: ngo.address ?? "",
+      standingSkills: splitList(ngo.standing_skills),
+      typicalVolunteers: ngo.typical_volunteers ? String(ngo.typical_volunteers) : "",
     },
   };
 }
 
+const REGISTRATION_PREFIX = "PPM-001-01-";
+const REGISTRATION_DIGITS = 5;
+/** How many taken numbers to skip before giving up (other organisations may be saving at the same time). */
+const REGISTRATION_ATTEMPTS = 100;
+
+const registrationNo = (n: number) => `${REGISTRATION_PREFIX}${String(n).padStart(REGISTRATION_DIGITS, "0")}`;
+const registrationSequence = (value: string) =>
+  value.startsWith(REGISTRATION_PREFIX) && /^\d+$/.test(value.slice(REGISTRATION_PREFIX.length))
+    ? Number(value.slice(REGISTRATION_PREFIX.length))
+    : null;
+
+/**
+ * The next number after the highest one this user can see. Pending organisations are hidden from
+ * GET /ngos, so this can already be taken: saveOrgProfile moves on to the next free number.
+ */
+export async function getNextRegistrationNo() {
+  const ngos = await api<NgoApi[]>("/ngos");
+  const highest = Math.max(0, ...ngos.map((n) => registrationSequence(n.registration_no) ?? 0));
+  return registrationNo(highest + 1);
+}
+
+/** POST /ngos with the next free number. The database's UNIQUE rule is what guarantees no duplicates. */
+async function createWithRegistrationNo(body: Record<string, unknown>, preferred: string) {
+  let sequence = registrationSequence(preferred) ?? registrationSequence(await getNextRegistrationNo()) ?? 1;
+  for (let attempt = 0; attempt < REGISTRATION_ATTEMPTS; attempt++, sequence++) {
+    try {
+      return await api<NgoApi>("/ngos", { method: "POST", json: { ...body, registration_no: registrationNo(sequence) } });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409)) throw e;
+    }
+  }
+  throw new ApiError(409, "Could not assign a registration number. Please try again.");
+}
+
 /**
  * Creates the organisation (POST /ngos, starts as "pending" until a platform admin approves it)
- * or updates it (PATCH /ngos/{id}). Fields marked "Not saved yet" are not sent.
+ * or updates it (PATCH /ngos/{id}), then uploads or removes the logo. If only the logo fails, the organisation
+ * is still saved and `logoError` says why.
  */
-export async function saveOrgProfile(profile: OrgProfile, ngoId: number | null): Promise<OrgProfileData> {
+export async function saveOrgProfile(
+  profile: OrgProfile,
+  ngoId: number | null,
+  logo: { file: File | null; remove: boolean },
+): Promise<OrgProfileData & { logoError: string | null }> {
   const body = {
     name: profile.name.trim(),
+    organisation_type: orNull(profile.type),
     description: orNull(profile.description),
     focus_areas: joinList(profile.areasOfActivity),
     service_areas: joinList(profile.serviceAreas),
+    contact_person: orNull(profile.contactPerson),
     email: orNull(profile.email),
     phone: orNull(profile.phone),
     website: orNull(profile.website),
     address: orNull(profile.officeAddress),
     state: orNull(profile.state),
+    standing_skills: joinList(profile.standingSkills),
+    typical_volunteers: Number(profile.typicalVolunteers) || null,
   };
-  const ngo =
+  let ngo =
     ngoId === null
-      ? await api<NgoApi>("/ngos", { method: "POST", json: { ...body, registration_no: profile.registrationNo.trim() } })
+      ? await createWithRegistrationNo(body, profile.registrationNo)
       : await api<NgoApi>(`/ngos/${ngoId}`, { method: "PATCH", json: body });
-  return { ngoId: ngo.ngo_id, status: ngo.status, profile };
+  let logoError: string | null = null;
+  try {
+    if (logo.file) ngo = await api<NgoApi>(`/ngos/${ngo.ngo_id}/logo`, { method: "PUT", file: logo.file });
+    else if (logo.remove && ngo.logo_updated_at) ngo = await api<NgoApi>(`/ngos/${ngo.ngo_id}/logo`, { method: "DELETE" });
+  } catch (e) {
+    logoError = errorMessage(e);
+  }
+  return {
+    ngoId: ngo.ngo_id,
+    status: ngo.status,
+    logoError,
+    profile: {
+      ...profile,
+      registrationNo: ngo.registration_no,
+      logoName: ngo.logo_updated_at ? "Organisation logo" : "",
+      logoUrl: logoUrlOf(ngo),
+    },
+  };
 }
 
 /* ---------------- projects list ---------------- */
@@ -194,24 +257,22 @@ export async function getProjectsData(): Promise<ProjectsData> {
 
 /* ---------------- 12 · create / edit a project ---------------- */
 
+const emptySession: ProjectSession = { key: "session-1", eventId: null, date: "", startTime: "08:00", endTime: "13:00", registered: 0 };
+
 const emptyDraft: ProjectDraft = {
   title: "",
   category: CATEGORIES[0].label,
   coordinatorId: "",
   description: "",
-  date: "",
-  startTime: "08:00",
-  endTime: "13:00",
+  sessions: [emptySession],
   repeatWeekly: false,
+  repeatWeeks: 4,
   venue: "",
   area: AREAS[0],
   volunteersRequired: "",
   minExperience: EXPERIENCE_LEVELS[0].label,
-  language: LANGUAGES[0],
+  language: "",
   skills: [],
-  preferredDay: "Saturday",
-  preferredFrom: "08:00",
-  preferredTo: "13:00",
   additionalRequirements: "",
   requireApproval: true,
   generateAiRecommendations: true,
@@ -236,9 +297,19 @@ async function loadExisting(id: string, ngoId: number): Promise<{ draft: Project
   }
   if (p.ngo_id !== ngoId) return null;
   const [events, skills] = await Promise.all([getEvents(id), api<{ skill_name: string }[]>(`/projects/${id}/skills`)]);
-  const session: EventApi | null = pickSession(events);
-  const start = session ? utcToLocal(session.start_datetime) : "";
-  const end = session ? utcToLocal(session.end_datetime) : "";
+  const saved = events.filter((e) => e.status !== "cancelled");
+  const sessions = saved.map<ProjectSession>((e) => {
+    const start = utcToLocal(e.start_datetime);
+    const end = utcToLocal(e.end_datetime);
+    return {
+      key: `event-${e.event_id}`,
+      eventId: e.event_id,
+      date: start.slice(0, 10),
+      startTime: start.slice(11, 16),
+      endTime: end.slice(11, 16),
+      registered: e.registered_count + e.waitlist_count,
+    };
+  });
   const { venue, area } = splitLocation(p.location);
   const experience = experienceLabel(p.min_experience_years);
 
@@ -246,7 +317,7 @@ async function loadExisting(id: string, ngoId: number): Promise<{ draft: Project
     existing: {
       projectId: id,
       status: p.status,
-      eventId: session?.event_id ?? null,
+      eventIds: saved.map((e) => e.event_id),
       coordinatorId: p.coordinator_id ? String(p.coordinator_id) : "",
     },
     draft: {
@@ -255,17 +326,15 @@ async function loadExisting(id: string, ngoId: number): Promise<{ draft: Project
       category: categoryLabel(p.category) === "Uncategorised" ? emptyDraft.category : categoryLabel(p.category),
       coordinatorId: p.coordinator_id ? String(p.coordinator_id) : "",
       description: p.description ?? "",
-      date: start.slice(0, 10) || (p.start_date ?? ""),
-      startTime: start.slice(11, 16) || emptyDraft.startTime,
-      endTime: end.slice(11, 16) || emptyDraft.endTime,
-      venue: session?.venue ?? venue,
+      sessions: sessions.length ? sessions : [{ ...emptySession, date: p.start_date ?? "" }],
+      venue: saved[0]?.venue ?? venue,
       area,
       volunteersRequired: p.volunteers_needed ? String(p.volunteers_needed) : "",
       minExperience: EXPERIENCE_LEVELS.some((e) => e.label === experience) ? experience : emptyDraft.minExperience,
+      language: splitLanguages(p.language ?? "").join(", "),
+      additionalRequirements: p.additional_requirements ?? "",
+      requireApproval: p.require_approval ?? true,
       skills: skills.map((s) => s.skill_name),
-      preferredDay: p.preferred_day ? DAYS[p.preferred_day - 1] : emptyDraft.preferredDay,
-      preferredFrom: p.preferred_start_time?.slice(0, 5) || emptyDraft.preferredFrom,
-      preferredTo: p.preferred_end_time?.slice(0, 5) || emptyDraft.preferredTo,
     },
   };
 }
@@ -296,8 +365,7 @@ export async function getProjectFormData(editId?: string): Promise<ProjectFormDa
       experienceLevels: EXPERIENCE_LEVELS.map((e) => e.label),
       languages: LANGUAGES,
       skills: skills.map((s) => s.skill_name),
-      days: DAYS,
-      times: TIMES,
+      sessionTimes: SESSION_TIMES,
     },
   };
 }
@@ -306,27 +374,28 @@ export async function getProjectFormData(editId?: string): Promise<ProjectFormDa
 let skillIds = new Map<string, number>();
 
 function projectFields(draft: ProjectDraft) {
+  const dates = draft.sessions.map((s) => s.date).filter(Boolean).sort();
   return {
     title: draft.title.trim(),
     description: orNull(draft.description),
     category: categoryCode(draft.category),
     location: [draft.venue.trim(), draft.area].filter(Boolean).join(", ") || null,
-    start_date: draft.date || null,
-    end_date: draft.date || null,
+    start_date: dates[0] ?? null,
+    end_date: dates.at(-1) ?? null,
     volunteers_needed: Number(draft.volunteersRequired) || null,
     min_experience_years: EXPERIENCE_LEVELS.find((e) => e.label === draft.minExperience)?.years ?? null,
-    preferred_day: DAYS.indexOf(draft.preferredDay) + 1 || null,
-    preferred_start_time: draft.preferredFrom ? `${draft.preferredFrom}:00` : null,
-    preferred_end_time: draft.preferredTo ? `${draft.preferredTo}:00` : null,
+    language: orNull(draft.language),
+    additional_requirements: orNull(draft.additionalRequirements),
+    require_approval: draft.requireApproval,
   };
 }
 
-function sessionFields(draft: ProjectDraft) {
+function sessionFields(draft: ProjectDraft, session: ProjectSession) {
   return {
     title: draft.title.trim(),
     venue: orNull(draft.venue),
-    start_datetime: localToUtc(draft.date, draft.startTime),
-    end_datetime: localToUtc(draft.date, draft.endTime),
+    start_datetime: localToUtc(session.date, session.startTime),
+    end_datetime: localToUtc(session.date, session.endTime),
     capacity: Number(draft.volunteersRequired) || null,
   };
 }
@@ -335,8 +404,9 @@ function sessionFields(draft: ProjectDraft) {
  * New project: POST /projects (status draft or active).
  * Saved project: PATCH /projects/{id}, PUT /projects/{id}/coordinator when the coordinator changed, and
  * PATCH /projects/{id}/status to publish a draft.
- * Then PUT /projects/{id}/skills, and for a published project create (POST /projects/{id}/events) or
- * update (PATCH /events/{id}) its session so volunteers can register.
+ * Then PUT /projects/{id}/skills and save every date as an event: POST /projects/{id}/events for a new one,
+ * PATCH /events/{id} for a saved one (a removed one is cancelled). Draft projects keep draft events, which
+ * volunteers cannot see; publishing makes them active.
  */
 export async function saveProject(
   draft: ProjectDraft,
@@ -372,13 +442,24 @@ export async function saveProject(
     await api(`/projects/${projectId}/skills`, { method: "PUT", json: skills.map((skill_id) => ({ skill_id })) });
   }
 
-  const published = mode === "publish" || (mode === "update" && existing?.status !== "draft");
-  if (published && draft.date) {
-    if (existing?.eventId) {
-      await api(`/events/${existing.eventId}`, { method: "PATCH", json: sessionFields(draft) });
+  const sessions = draft.sessions.filter((s) => s.date);
+  for (const session of sessions) {
+    const fields = sessionFields(draft, session);
+    if (session.eventId) {
+      await api(`/events/${session.eventId}`, {
+        method: "PATCH",
+        json: mode === "publish" ? { ...fields, status: "active" } : fields,
+      });
     } else {
-      await api(`/projects/${projectId}/events`, { method: "POST", json: { ...sessionFields(draft), status: "active" } });
+      await api(`/projects/${projectId}/events`, {
+        method: "POST",
+        json: { ...fields, status: mode === "draft" ? "draft" : "active" },
+      });
     }
+  }
+  const kept = new Set(sessions.map((s) => s.eventId));
+  for (const eventId of existing?.eventIds ?? []) {
+    if (!kept.has(eventId)) await api(`/events/${eventId}`, { method: "PATCH", json: { status: "cancelled" } });
   }
   if (existing && mode === "publish") {
     await api(`/projects/${projectId}/status`, { method: "PATCH", json: { status: "active" } });

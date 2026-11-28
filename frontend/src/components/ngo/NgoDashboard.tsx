@@ -7,7 +7,7 @@ import { Card, CardTitle } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { ApprovalBanner, ComingSoonCard } from "@/components/staff/StaffNotices";
-import { useStaff } from "@/components/staff/StaffShell";
+import { downloadCsv } from "@/lib/csv";
 import { cx } from "@/lib/format";
 import type { NgoDashboardData, StatTile } from "@/lib/staffTypes";
 import { ProjectTable } from "./ProjectTables";
@@ -23,9 +23,24 @@ function gapTone(required: number): Tone {
 
 /** Wireframe 13 · NGO dashboard, from GET /ngos/{id}/dashboard. The AI analytics are not built yet. */
 export function NgoDashboard({ data }: { data: NgoDashboardData }) {
-  const { notify } = useStaff();
-  const later = (what: string) => () => notify(`${what} will be available in a later sprint.`);
   const canCreate = data.status === "active";
+
+  const exportReport = () => {
+    const name = data.organisation.trim().replace(/\s+/g, "-").toLowerCase() || "organisation";
+    downloadCsv(`tandem-report-${name}.csv`, [
+      ["Section", "Item", "Value", "Note"],
+      ...data.volunteerStats.map((s) => ["Volunteer statistics", s.label, s.value ?? "", s.note]),
+      ...data.projectStats.map((s) => ["Project statistics", s.label, s.value ?? "", s.note]),
+      ...data.requirements.map((r) => ["Volunteer requirements", r.project, `${r.approved} / ${r.needed ?? "-"}`, "approved / required"]),
+      ...data.skillsGap.map((g) => ["Skills gap", g.skill, g.volunteersRequired, "volunteers still required"]),
+      ...data.upcomingProjects.map((p) => [
+        "Upcoming projects",
+        p.title,
+        `${p.registered} / ${p.needed ?? "-"}`,
+        `${p.date || "No date"} · ${p.coordinator}`,
+      ]),
+    ]);
+  };
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -34,7 +49,7 @@ export function NgoDashboard({ data }: { data: NgoDashboardData }) {
         subtitle={data.organisation}
         actions={
           <div className="flex gap-2">
-            <Button variant="outline" onClick={later("Export report")}>
+            <Button variant="outline" onClick={exportReport}>
               Export report
             </Button>
             {canCreate ? (
@@ -116,7 +131,9 @@ export function NgoDashboard({ data }: { data: NgoDashboardData }) {
               <li className="text-sm text-muted">No skill gaps. Add required skills to your projects to track them here.</li>
             )}
           </ul>
-          <LinkButton onClick={later("Volunteer matching by skill")}>View volunteers with matching skills →</LinkButton>
+          <Link href="/ngo/volunteers" className="group mt-4 inline-block rounded text-xs font-medium text-brand hover:text-brand-hover">
+            View volunteers and their skills →
+          </Link>
         </Card>
       </div>
 
@@ -163,13 +180,5 @@ function StatCard({ stat }: { stat: StatTile }) {
         {stat.note}
       </p>
     </Card>
-  );
-}
-
-function LinkButton({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} className="group mt-4 rounded text-xs font-medium text-brand hover:text-brand-hover">
-      {children}
-    </button>
   );
 }

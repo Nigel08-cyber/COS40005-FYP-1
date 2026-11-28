@@ -7,12 +7,12 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardTitle } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmButton } from "@/components/staff/ConfirmButton";
-import { ComingSoonCard } from "@/components/staff/StaffNotices";
 import { useStaff } from "@/components/staff/StaffShell";
 import { setOrganisationStatus } from "@/lib/api/admin";
 import { errorMessage } from "@/lib/api/http";
 import { cx } from "@/lib/format";
 import type { AdminOrganisation, AdminOrganisationsData, NgoStatus } from "@/lib/staffTypes";
+import { RecentActivityCard } from "./AuditLogPage";
 
 const STATUS: Record<NgoStatus, { tone: Tone; label: string }> = {
   active: { tone: "success", label: "Verified" },
@@ -22,7 +22,7 @@ const STATUS: Record<NgoStatus, { tone: Tone; label: string }> = {
 
 const formatHours = (h: number) => (Number.isInteger(h) ? h.toLocaleString("en-US") : h.toFixed(1));
 
-/** Wireframe 16 · Admin: monitor organisations (+ audit log, which needs a backend API first). */
+/** Wireframe 16 · Admin: monitor organisations and recent platform activity. */
 export function OrganisationsPage({ data }: { data: AdminOrganisationsData }) {
   const { notify } = useStaff();
   const [orgs, setOrgs] = useState(data.organisations);
@@ -176,12 +176,7 @@ export function OrganisationsPage({ data }: { data: AdminOrganisationsData }) {
         </AnimatePresence>
       </Card>
 
-      <div className="mt-6">
-        <ComingSoonCard
-          title="Audit log"
-          description="Recent security and data events (logins, suspensions, created projects, approved applications) with time, user and IP address. The database has an audit_log table, but the backend does not record events or offer an API to read them yet. Export log will come with it."
-        />
-      </div>
+      <RecentActivityCard className="mt-6" />
     </div>
   );
 }

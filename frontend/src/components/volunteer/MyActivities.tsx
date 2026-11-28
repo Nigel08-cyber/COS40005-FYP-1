@@ -10,7 +10,7 @@ import { daysBetween, formatLongDate, formatTimeRange, weekdayIndex } from "@/li
 import { downloadIcs } from "@/lib/ics";
 import type { Opportunity, PastActivity } from "@/lib/types";
 import { ActivityRow } from "./ActivityRow";
-import { PrimaryAction, StatusBadge } from "./OpportunityStatus";
+import { NO_OPEN_DATES, PrimaryAction, StatusBadge, hasOpenDate } from "./OpportunityStatus";
 import { useVolunteer } from "./VolunteerProvider";
 
 type Tab = "upcoming" | "applications" | "past";
@@ -21,6 +21,7 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const CHECK_IN_WINDOW_DAYS = 1;
 
 export function meta(o: Opportunity) {
+  if (!hasOpenDate(o)) return [NO_OPEN_DATES, o.area].filter(Boolean).join(" · ");
   return `${DAYS[weekdayIndex(o.start)]} · ${formatTimeRange(o.start, o.end)} · ${o.area}`;
 }
 
@@ -34,7 +35,7 @@ export function MyActivities({
   today: string;
 }) {
   const [tab, setTab] = useState<Tab>("upcoming");
-  const { statusOf, notify } = useVolunteer();
+  const { statusOf } = useVolunteer();
 
   const byDate = [...opportunities].sort((a, b) => a.start.localeCompare(b.start));
   const upcoming = byDate.filter((o) => ["registered", "approved"].includes(statusOf(o.id)));
@@ -62,7 +63,7 @@ export function MyActivities({
                 </Button>
               )}
               {canCheckIn && (
-                <Button variant="brand" onClick={() => notify("QR check-in will be added in a later sprint.")}>
+                <Button href={o.eventId ? `/check-in?event=${o.eventId}` : "/check-in"} variant="brand">
                   Scan to check in
                 </Button>
               )}
@@ -116,10 +117,17 @@ export function MyActivities({
                     meta={`${formatLongDate(p.date)} · ${p.area}`}
                     badge={<Badge tone="success">Completed</Badge>}
                     actions={
-                      <div className="text-right text-sm">
-                        <p className="font-semibold">{p.hours} hours</p>
-                        <p className="text-xs text-muted">{p.role}</p>
-                      </div>
+                      <>
+                        <div className="text-right text-sm">
+                          <p className="font-semibold">{p.hours} hours</p>
+                          <p className="text-xs text-muted">{p.role}</p>
+                        </div>
+                        {p.needsFeedback && (
+                          <Button href={`/feedback/${p.id}`} variant="brand">
+                            Give feedback
+                          </Button>
+                        )}
+                      </>
                     }
                   />
                 </AnimatedItem>

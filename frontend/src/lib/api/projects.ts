@@ -38,6 +38,11 @@ export interface NgoApi {
   address: string | null;
   city: string | null;
   state: string | null;
+  organisation_type: string | null;
+  contact_person: string | null;
+  standing_skills: string | null;
+  typical_volunteers: number | null;
+  logo_updated_at: string | null;
   status: NgoStatus;
 }
 
@@ -64,6 +69,9 @@ export interface ProjectApi {
   preferred_day: number | null;
   preferred_start_time: string | null;
   preferred_end_time: string | null;
+  language: string | null;
+  additional_requirements: string | null;
+  require_approval: boolean;
   status: ProjectStatus;
   created_at: string | null;
 }
@@ -95,6 +103,7 @@ interface ApplicationApi {
   coordinator_note: string | null;
   full_name?: string | null;
   email?: string | null;
+  years_experience?: number | null;
   skills?: (string | { skill_name: string })[] | null;
   applied_at?: string | null;
 }
@@ -152,6 +161,7 @@ function toApplication(a: ApplicationApi, projectTitle: string, names: Map<numbe
     volunteer: name || `Volunteer #${a.user_id}`,
     hasName: !!name,
     email: a.email ?? null,
+    yearsExperience: a.years_experience ?? null,
     skills: a.skills ? a.skills.map((s) => (typeof s === "string" ? s : s.skill_name)) : null,
     appliedOn: localDate(a.applied_at),
     status: a.status,
@@ -251,6 +261,9 @@ export async function getProjectDetail(id: string, scope: StaffScope): Promise<P
       volunteersNeeded: p.volunteers_needed,
       minExperience: experienceLabel(p.min_experience_years),
       preferredAvailability: preferredAvailability(p),
+      language: p.language ?? "",
+      additionalRequirements: p.additional_requirements ?? "",
+      requireApproval: p.require_approval ?? true,
       skills: skills.map((s) => s.skill_name),
       created: (p.created_at ?? "").slice(0, 10),
     },
@@ -345,7 +358,7 @@ export async function getTeam(): Promise<TeamData> {
   };
 }
 
-/** POST /ngos/{id}/members — links an existing VolunteerHub account by email. */
+/** POST /ngos/{id}/members — links an existing Tandem account by email. */
 export async function addMember(ngoId: number, email: string, role: "coordinator" | "ngo_admin") {
   await api(`/ngos/${ngoId}/members`, { method: "POST", json: { email: email.trim(), member_role: role } });
 }

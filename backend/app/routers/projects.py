@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
+from app import notifications
 from app.database import get_db
 from app.deps import assert_ngo_staff, get_current_user, ngo_role
 from app.models import Event, Ngo, NgoMember, Project, ProjectRequiredSkill, Skill, User
@@ -92,8 +93,9 @@ def update_project(project_id: int, body: ProjectUpdate, db: Session = Depends(g
     project = _get_visible(db, user, project_id)
     assert_ngo_staff(db, user, project.ngo_id)
     data = body.model_dump(exclude_unset=True)
-    if data.get("title", "x") is None:
-        data.pop("title")
+    for required in ("title", "require_approval"):  # these columns cannot be empty: null means 'leave as is'
+        if data.get(required, "x") is None:
+            data.pop(required)
     start, end = data.get("start_date", project.start_date), data.get("end_date", project.end_date)
     if start and end and end < start:
         raise HTTPException(422, "end_date is before start_date")
@@ -179,8 +181,15 @@ def update_event(event_id: int, body: EventUpdate, db: Session = Depends(get_db)
     start, end = data.get("start_datetime", event.start_datetime), data.get("end_datetime", event.end_datetime)
     if end <= start:
         raise HTTPException(422, "end_datetime must be after start_datetime")
+    old_status = event.status
+    old_details = (event.start_datetime, event.end_datetime, event.venue)
     for k, v in data.items():
         setattr(event, k, v)
+    # Last-minute update (item 26a): saving the form without a real change must not message anyone
+    if event.status == "cancelled" and old_status != "cancelled":
+        notifications.notify_event_changed(db, event, "The organiser cancelled this event.", cancelled=True)
+    elif event.status == "active" and (event.start_datetime, event.end_datetime, event.venue) != old_details:
+        notifications.notify_event_changed(db, event, "The time or place changed.")
     db.flush()
     if event.status == "active":
         promote_waitlist(db, event)

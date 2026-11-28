@@ -9,6 +9,7 @@ from app.database import get_db
 from app.deps import get_current_user, get_roles, require_roles
 from app import mailer
 from app.models import PasswordResetToken, RefreshToken, User, VolunteerProfile, utcnow
+from app.rate_limit import AUTH_LIMIT, limiter
 from app.schemas import (
     LoginIn, MessageOut, PasswordResetConfirmIn, PasswordResetRequestIn, PasswordResetTokenIn, RegisterIn,
     SystemRoleIn, TokenOut, UserOut,
@@ -65,6 +66,7 @@ def register(body: RegisterIn, request: Request, response: Response, db: Session
 
 
 @router.post("/login", response_model=TokenOut)
+@limiter.limit(AUTH_LIMIT)
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == body.email.lower()))
     ok = verify_password(body.password, user.password_hash if user else None)
@@ -120,7 +122,8 @@ def _usable_reset_token(db: Session, raw: str) -> PasswordResetToken | None:
 
 
 @router.post("/password-reset", response_model=MessageOut, status_code=202)
-def request_password_reset(body: PasswordResetRequestIn, background: BackgroundTasks, db: Session = Depends(get_db)):
+@limiter.limit(AUTH_LIMIT)
+def request_password_reset(body: PasswordResetRequestIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)):
     """Always answers the same way, so it cannot be used to find out which emails have an account. If the account
     exists and is active, a single-use link is emailed (at most one per cooldown period)."""
     s = get_settings()

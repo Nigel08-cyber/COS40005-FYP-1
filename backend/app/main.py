@@ -3,14 +3,17 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi.errors import RateLimitExceeded
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app import audit, scheduler
 from app.config import get_settings
 from app.database import Base, engine
 from app.models import RefreshToken
+from app.rate_limit import limiter, too_many_requests
 from app.routers import (
-    applications, attendance, auth, contributions, feedback, ngos, notifications, opportunities, projects, users, volunteers,
+    applications, attendance, auth, certificates, contributions, feedback, ngos, notifications, opportunities, projects, users,
+    volunteers,
 )
 
 
@@ -37,7 +40,9 @@ async def lifespan(_: FastAPI):
     scheduler.stop()
 
 
-app = FastAPI(title="VolunteerHub API", lifespan=lifespan)
+app = FastAPI(title="Tandem API", lifespan=lifespan)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, too_many_requests)
 app.add_middleware(BaseHTTPMiddleware, dispatch=audit.audit_middleware)  # first added = inner; CORS below stays outermost
 app.add_middleware(
     CORSMiddleware,
@@ -50,6 +55,7 @@ app.include_router(auth.router)
 app.include_router(ngos.router)
 app.include_router(projects.router)
 app.include_router(applications.router)
+app.include_router(certificates.router)  # before volunteers: /me/certificates/summary and /pdf
 app.include_router(volunteers.router)
 app.include_router(opportunities.router)
 app.include_router(users.router)

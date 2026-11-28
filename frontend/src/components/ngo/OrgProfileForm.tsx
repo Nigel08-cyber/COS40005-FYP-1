@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -8,18 +9,32 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardTitle, Placeholder } from "@/components/ui/Card";
 import { TextArea, TextField } from "@/components/ui/Fields";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { ChipPicker, FieldLabel, FileField, FormSection, LabeledSelect, RemovableChips, toggle } from "@/components/staff/FormParts";
-import { ApprovalBanner, NotSavedHint } from "@/components/staff/StaffNotices";
+import {
+  ChipPicker,
+  FieldLabel,
+  FormSection,
+  ImageField,
+  LabeledSelect,
+  RemovableChips,
+  toggle,
+  usePendingImage,
+} from "@/components/staff/FormParts";
+import { ApprovalBanner } from "@/components/staff/StaffNotices";
 import { useStaff } from "@/components/staff/StaffShell";
 import { errorMessage } from "@/lib/api/http";
-import { saveOrgProfile } from "@/lib/api/ngo";
+import { getNextRegistrationNo, saveOrgProfile } from "@/lib/api/ngo";
 import type { OrgProfile, OrgProfileData, OrgProfileOptions } from "@/lib/staffTypes";
 
 const PREVIEW_TAGS = 3;
-const PHONE_MAX = 20; // backend limit (NgoIn.phone)
+// Backend limits (NgoIn)
+const PHONE_MAX = 20;
+const CONTACT_MAX = 120;
+const TYPICAL_VOLUNTEERS_MAX = 32767;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-type Errors = Partial<Record<"name" | "description" | "registrationNo" | "email" | "phone", string>>;
+type Errors = Partial<
+  Record<"name" | "description" | "registrationNo" | "email" | "phone" | "contactPerson" | "typicalVolunteers", string>
+>;
 
 function initialsOf(name: string) {
   return (
@@ -32,19 +47,25 @@ function initialsOf(name: string) {
   );
 }
 
-function validate(p: OrgProfile, creating: boolean): Errors {
+function validate(p: OrgProfile): Errors {
   const e: Errors = {};
   if (!p.name.trim()) e.name = "Please enter the organisation name.";
   if (!p.description.trim()) e.description = "Please describe what your organisation does.";
-  if (creating && !p.registrationNo.trim()) e.registrationNo = "Please enter the registration number.";
   if (p.email.trim() && !EMAIL_RE.test(p.email.trim())) e.email = "Please enter a valid email address.";
   if (p.phone.trim().length > PHONE_MAX) e.phone = `Use at most ${PHONE_MAX} characters.`;
+  if (p.contactPerson.trim().length > CONTACT_MAX) e.contactPerson = `Use at most ${CONTACT_MAX} characters.`;
+  if (p.typicalVolunteers) {
+    const n = Number(p.typicalVolunteers);
+    if (!Number.isInteger(n) || n < 1 || n > TYPICAL_VOLUNTEERS_MAX) {
+      e.typicalVolunteers = "Enter a whole number of at least 1.";
+    }
+  }
   return e;
 }
 
 /**
  * Wireframe 10 · Organisation profile. The first save creates the organisation (it then waits for a
- * platform admin's approval); later saves update it. Fields the backend does not store are marked.
+ * platform admin's approval); later saves update it.
  */
 export function OrgProfileForm({ data, options }: { data: OrgProfileData; options: OrgProfileOptions }) {
   const router = useRouter();
@@ -58,7 +79,16 @@ export function OrgProfileForm({ data, options }: { data: OrgProfileData; option
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState<"draft" | "final" | null>(null);
+  const [assigningNo, setAssigningNo] = useState(false);
+  const logo = usePendingImage();
+  const shownLogo = logo.url ?? (logo.removed ? null : profile.logoUrl || null);
   const creating = ngoId === null;
+  // Areas saved earlier or typed with "+ Add"; the default options can never be removed.
+  const customActivities = [...new Set([...extraActivities, ...profile.areasOfActivity])].filter(
+    (a) => !options.activities.includes(a),
+  );
+  // Same for standing skills
+  const customSkills = [...new Set([...extraSkills, ...profile.standingSkills])].filter((s) => !options.skills.includes(s));
 
   const set = <K extends keyof OrgProfile>(key: K, value: OrgProfile[K]) => {
     setProfile((p) => ({ ...p, [key]: value }));
@@ -71,9 +101,29 @@ export function OrgProfileForm({ data, options }: { data: OrgProfileData; option
     setAreaDraft("");
   };
 
+  /** Fills the read-only field the first time it is clicked or focused. */
+  const assignRegistrationNo = async () => {
+    if (!creating || profile.registrationNo || assigningNo) return;
+    setAssigningNo(true);
+    try {
+      const next = await getNextRegistrationNo();
+      setProfile((p) => (p.registrationNo ? p : { ...p, registrationNo: next }));
+      setErrors((e) => ({ ...e, registrationNo: undefined }));
+    } catch (e) {
+      setErrors((current) => ({ ...current, registrationNo: errorMessage(e) }));
+    } finally {
+      setAssigningNo(false);
+    }
+  };
+
+  const removeActivity = (activity: string) => {
+    setExtraActivities((list) => list.filter((a) => a !== activity));
+    set("areasOfActivity", profile.areasOfActivity.filter((a) => a !== activity));
+  };
+
   const save = async (mode: "draft" | "final") => {
     setFormError(null);
-    const found = validate(profile, creating);
+    const found = validate(profile);
     setErrors(found);
     if (Object.keys(found).length) {
       setFormError("Please fix the highlighted fields.");
@@ -81,10 +131,18 @@ export function OrgProfileForm({ data, options }: { data: OrgProfileData; option
     }
     setSaving(mode);
     try {
-      const saved = await saveOrgProfile(profile, ngoId);
+      const saved = await saveOrgProfile(profile, ngoId, { file: logo.file, remove: logo.removed });
       setNgoId(saved.ngoId);
+      setProfile((p) => ({
+        ...p,
+        registrationNo: saved.profile.registrationNo,
+        logoName: saved.profile.logoName,
+        logoUrl: saved.profile.logoUrl,
+      }));
+      logo.reset();
       setStatus(saved.status);
-      if (creating) notify("Organisation created. A platform admin needs to approve it.");
+      if (saved.logoError) notify(`Organisation saved, but the logo was not: ${saved.logoError}`);
+      else if (creating) notify("Organisation created. A platform admin needs to approve it.");
       else notify("Organisation profile saved.");
       if (mode === "final") {
         if (saved.status === "active") router.push("/ngo/projects/new");
@@ -119,10 +177,9 @@ export function OrgProfileForm({ data, options }: { data: OrgProfileData; option
               />
               <LabeledSelect
                 label="Organisation type"
-                labelExtra={<NotSavedHint />}
                 value={profile.type}
                 onChange={(v) => set("type", v)}
-                options={options.types}
+                options={[...new Set([...options.types, profile.type])]}
               />
               <div className="sm:col-span-2">
                 <TextArea
@@ -136,23 +193,35 @@ export function OrgProfileForm({ data, options }: { data: OrgProfileData; option
                   onChange={(v) => set("description", v)}
                 />
               </div>
-              <FileField
+              <ImageField
                 label="Logo"
-                labelExtra={<NotSavedHint />}
-                placeholder="Upload image (PNG/JPG)"
+                placeholder="Upload image"
                 fileName={profile.logoName}
-                onChange={(name) => set("logoName", name)}
+                previewUrl={shownLogo}
+                error={logo.error}
+                onSelect={(file) => {
+                  if (logo.select(file)) set("logoName", file.name);
+                }}
+                onRemove={() => {
+                  logo.remove();
+                  set("logoName", "");
+                }}
               />
               <TextField
                 id="registrationNo"
                 label="Registration no."
                 required={creating}
-                labelExtra={creating ? undefined : <span className="ml-1.5 text-[10px] text-faint">Cannot be changed</span>}
-                placeholder="e.g. PPM-001-10-12345"
+                labelExtra={
+                  <span className="ml-1.5 text-[10px] text-faint">{creating ? "Assigned automatically" : "Cannot be changed"}</span>
+                }
+                placeholder={assigningNo ? "Assigning a number…" : "Click to assign a number"}
                 value={profile.registrationNo}
                 error={errors.registrationNo}
+                readOnly
                 disabled={!creating}
-                onChange={(v) => set("registrationNo", v)}
+                onClick={assignRegistrationNo}
+                onFocus={assignRegistrationNo}
+                onChange={() => undefined}
               />
             </div>
           </FormSection>
@@ -164,6 +233,8 @@ export function OrgProfileForm({ data, options }: { data: OrgProfileData; option
               selected={profile.areasOfActivity}
               onToggle={(a) => set("areasOfActivity", toggle(profile.areasOfActivity, a))}
               addLabel="Add"
+              removable={customActivities}
+              onRemove={removeActivity}
               onAdd={(a) => {
                 setExtraActivities((e) => (e.includes(a) ? e : [...e, a]));
                 if (!profile.areasOfActivity.includes(a)) set("areasOfActivity", [...profile.areasOfActivity, a]);
@@ -211,8 +282,8 @@ export function OrgProfileForm({ data, options }: { data: OrgProfileData; option
               <TextField
                 id="contactPerson"
                 label="Contact person"
-                labelExtra={<NotSavedHint />}
                 value={profile.contactPerson}
+                error={errors.contactPerson}
                 onChange={(v) => set("contactPerson", v)}
               />
               <TextField
@@ -253,14 +324,18 @@ export function OrgProfileForm({ data, options }: { data: OrgProfileData; option
 
           <FormSection
             title="Standing volunteer requirements"
-            badge={<NotSavedHint />}
-            hint="Skills your organisation regularly needs (shown on the skills-gap dashboard)"
+            hint="Skills your organisation regularly needs"
           >
             <ChipPicker
-              items={[...options.skills, ...extraSkills]}
+              items={[...options.skills, ...customSkills]}
               selected={profile.standingSkills}
               onToggle={(s) => set("standingSkills", toggle(profile.standingSkills, s))}
               addLabel="Add skill"
+              removable={customSkills}
+              onRemove={(s) => {
+                setExtraSkills((list) => list.filter((x) => x !== s));
+                set("standingSkills", profile.standingSkills.filter((x) => x !== s));
+              }}
               onAdd={(s) => {
                 if (!options.skills.includes(s) && !extraSkills.includes(s)) setExtraSkills((e) => [...e, s]);
                 if (!profile.standingSkills.includes(s)) set("standingSkills", [...profile.standingSkills, s]);
@@ -274,6 +349,7 @@ export function OrgProfileForm({ data, options }: { data: OrgProfileData; option
                 min={1}
                 placeholder="e.g. 20"
                 value={profile.typicalVolunteers}
+                error={errors.typicalVolunteers}
                 onChange={(v) => set("typicalVolunteers", v)}
               />
             </div>
@@ -300,9 +376,20 @@ export function OrgProfileForm({ data, options }: { data: OrgProfileData; option
             <CardTitle>How volunteers will see you</CardTitle>
             <Placeholder label="Cover image" className="mt-3 h-24" />
             <div className="mt-3 flex items-center gap-3">
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-xs font-semibold text-ink-soft">
-                {initialsOf(profile.name)}
-              </span>
+              {shownLogo ? (
+                <Image
+                  src={shownLogo}
+                  alt=""
+                  width={40}
+                  height={40}
+                  unoptimized
+                  className="size-10 shrink-0 rounded-full border border-line object-cover"
+                />
+              ) : (
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-xs font-semibold text-ink-soft">
+                  {initialsOf(profile.name)}
+                </span>
+              )}
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">{profile.name || "Organisation name"}</p>
                 <p className="truncate text-xs text-muted">

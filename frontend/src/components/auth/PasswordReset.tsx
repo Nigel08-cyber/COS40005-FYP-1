@@ -35,7 +35,7 @@ const step = {
 
 function BackToLogin({ className }: { className?: string }) {
   return (
-    <Link href="/login" className={cx("group inline-flex items-center gap-1 rounded text-xs text-brand hover:text-brand-hover hover:underline", className)}>
+    <Link href="/login?mode=login" className={cx("group inline-flex items-center gap-1 rounded text-xs text-brand hover:text-brand-hover hover:underline", className)}>
       <span aria-hidden className="transition-transform duration-200 group-hover:-translate-x-0.5">
         ‹
       </span>
@@ -380,7 +380,7 @@ function NewPasswordForm({ token, onExpired }: { token: string; onExpired: () =>
           <p className="mt-2 text-sm leading-relaxed text-muted">
             Your password has been changed. You can now log in with your new password.
           </p>
-          <Button href="/login" variant="primary" size="lg" className="mt-6 w-full">
+          <Button href="/login?mode=login" variant="primary" size="lg" className="mt-6 w-full">
             Log in
           </Button>
         </motion.div>

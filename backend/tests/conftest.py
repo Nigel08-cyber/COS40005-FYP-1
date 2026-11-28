@@ -7,6 +7,7 @@ PG_URL = os.environ.get("TEST_DATABASE_URL")
 os.environ["DATABASE_URL"] = PG_URL or "sqlite://"
 os.environ["JWT_SECRET"] = "test-secret-test-secret-test-secret-32b"
 os.environ["SCHEDULER_ENABLED"] = "false"  # tests call the scheduler functions directly
+os.environ["RATE_LIMIT_ENABLED"] = "false"  # the suite logs in constantly; test_rate_limit.py turns it on
 
 import pytest
 from fastapi.testclient import TestClient

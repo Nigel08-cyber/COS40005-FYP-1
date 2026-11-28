@@ -4,7 +4,7 @@
   The backend speaks in database terms (UTC times, category codes, skill ids); this file maps it to the
   shapes in lib/types.ts.
 */
-import { ApiError, api, monthName, shortDay, todayInMalaysia, utcToLocal } from "@/lib/api/http";
+import { ApiError, api, apiBlob, errorMessage, monthName, shortDay, todayInMalaysia, utcToLocal } from "@/lib/api/http";
 import type {
   Application,
   ApplicationStatus,
@@ -21,6 +21,8 @@ import type {
   Weekday,
 } from "@/lib/types";
 
+import { splitLanguages } from "@/lib/ngoOptions";
+
 /* ---------------- API shapes ---------------- */
 
 interface OpportunityApi {
@@ -29,6 +31,7 @@ interface OpportunityApi {
   title: string;
   description: string | null;
   category: string | null;
+  ngo_id: number;
   ngo_name: string;
   ngo_state: string | null;
   location: string | null;
@@ -75,7 +78,11 @@ interface ProfileApi {
   city: string | null;
   state: string | null;
   max_travel_km: number | null;
+  volunteering_frequency: string | null;
+  preferred_time_of_day: string | null;
+  photo_updated_at: string | null;
   skills: SkillLink[];
+  custom_skills: SkillLink[];
   interests: string[];
   languages: LanguageLink[];
   qualifications: QualificationLink[];
@@ -118,7 +125,7 @@ function initialsOfOrg(name: string) {
   );
 }
 
-function toOpportunity(o: OpportunityApi, myStatus: ApplicationStatus | undefined): Opportunity {
+function toOpportunity(o: OpportunityApi, myStatus: ApplicationStatus | undefined, language: string | null = null): Opportunity {
   const parts = (o.location ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   return {
     id: String(o.project_id),
@@ -140,7 +147,7 @@ function toOpportunity(o: OpportunityApi, myStatus: ApplicationStatus | undefine
     summary: o.description ?? "",
     tasks: [],
     preferredAvailability: preferredAvailability(o),
-    languages: [],
+    languages: splitLanguages(language ?? ""),
     experience: o.min_experience_years ? `${o.min_experience_years}+ years` : "None required",
   };
 }
@@ -150,16 +157,89 @@ export async function getMyApplications(): Promise<Application[]> {
   return rows.map((r) => ({ opportunityId: String(r.project_id), status: r.status }));
 }
 
+interface EventRow {
+  event_id: number;
+  project_id: number;
+  venue: string | null;
+  start_datetime: string;
+  end_datetime: string;
+  capacity: number | null;
+  status: string;
+  registered_count: number;
+  waitlist_count: number;
+}
+
+type DateStatus = "registered" | "waitlisted";
+
+const isUpcoming = (e: EventRow) => e.status === "active" && e.end_datetime >= new Date().toISOString().slice(0, 19);
+
+async function getMyRegistrations() {
+  const rows = await api<{ event_id: number; status: DateStatus }[]>("/me/registrations");
+  return new Map(rows.map((r) => [r.event_id, r.status]));
+}
+
+/** Shows the date the volunteer signed up for (their earliest one) instead of the project's next date. */
+function forMyDate(o: OpportunityApi, events: EventRow[], registrations: Map<number, DateStatus>): OpportunityApi {
+  const mine = events
+    .filter((e) => e.project_id === o.project_id && registrations.has(e.event_id) && isUpcoming(e))
+    .sort((a, b) => a.start_datetime.localeCompare(b.start_datetime));
+  const e = mine.find((x) => registrations.get(x.event_id) === "registered") ?? mine[0];
+  if (!e || e.event_id === o.event_id) return o;
+  return {
+    ...o,
+    event_id: e.event_id,
+    venue: e.venue,
+    start: e.start_datetime,
+    end: e.end_datetime,
+    volunteers_needed: e.capacity || o.volunteers_needed,
+    registered_count: e.registered_count,
+    waitlist_count: e.waitlist_count,
+  };
+}
+
 export async function getOpportunities(): Promise<Opportunity[]> {
-  const [rows, mine] = await Promise.all([api<OpportunityApi[]>("/opportunities"), getMyApplications()]);
+  const [rows, mine, registrations] = await Promise.all([
+    api<OpportunityApi[]>("/opportunities"),
+    getMyApplications(),
+    getMyRegistrations(),
+  ]);
+  // GET /opportunities has no language field, so it is read from each project
+  const [loaded, languages] = await Promise.all([
+    Promise.all([...registrations.keys()].map((id) => api<EventRow>(`/events/${id}`).catch(() => null))),
+    Promise.all(rows.map((o) => api<{ language: string | null }>(`/projects/${o.project_id}`).then((p) => p.language).catch(() => null))),
+  ]);
+  const events = loaded.filter((e): e is EventRow => e !== null);
   const status = new Map(mine.map((a) => [a.opportunityId, a.status]));
-  return rows.map((o) => toOpportunity(o, status.get(String(o.project_id))));
+  return rows.map((o, i) => toOpportunity(forMyDate(o, events, registrations), status.get(String(o.project_id)), languages[i]));
 }
 
 export async function getOpportunity(id: string): Promise<Opportunity | null> {
   try {
-    const [row, mine] = await Promise.all([api<OpportunityApi>(`/opportunities/${encodeURIComponent(id)}`), getMyApplications()]);
-    return toOpportunity(row, mine.find((a) => a.opportunityId === id)?.status);
+    const [row, mine, events, registrations, project] = await Promise.all([
+      api<OpportunityApi>(`/opportunities/${encodeURIComponent(id)}`),
+      getMyApplications(),
+      api<EventRow[]>(`/projects/${encodeURIComponent(id)}/events`),
+      getMyRegistrations(),
+      api<{ language: string | null; additional_requirements: string | null }>(`/projects/${encodeURIComponent(id)}`).catch(() => null),
+    ]);
+    const ngo = await api<{ logo_updated_at: string | null }>(`/ngos/${row.ngo_id}`).catch(() => null);
+    return {
+      ...toOpportunity(forMyDate(row, events, registrations), mine.find((a) => a.opportunityId === id)?.status, project?.language),
+      languageText: project?.language ?? "",
+      additionalRequirements: project?.additional_requirements ?? "",
+      organisationLogoUrl: ngo?.logo_updated_at
+        ? `/api/ngos/${row.ngo_id}/logo?v=${encodeURIComponent(ngo.logo_updated_at)}`
+        : null,
+      sessions: events.filter(isUpcoming).map((e) => ({
+        id: e.event_id,
+        start: utcToLocal(e.start_datetime),
+        end: utcToLocal(e.end_datetime),
+        capacity: e.capacity,
+        registered: e.registered_count,
+        waitlisted: e.waitlist_count,
+        myStatus: registrations.get(e.event_id) ?? null,
+      })),
+    };
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) return null;
     throw e;
@@ -168,8 +248,9 @@ export async function getOpportunity(id: string): Promise<Opportunity | null> {
 
 /* ---------------- actions (used by VolunteerProvider) ---------------- */
 
+/** A project without approval answers "approved" straight away. */
 export async function applyToProject(id: string) {
-  await api(`/projects/${id}/applications`, { method: "POST" });
+  return (await api<{ status: "pending" | "approved" }>(`/projects/${id}/applications`, { method: "POST" })).status;
 }
 
 export async function withdrawApplication(id: string) {
@@ -192,6 +273,21 @@ export async function registerForOpportunity(projectId: string): Promise<"regist
 /** Cancels a registration or leaves the waitlist. */
 export async function cancelRegistration(projectId: string) {
   const eventId = await currentEventId(projectId);
+  await api(`/events/${eventId}/registrations/me`, { method: "DELETE" });
+}
+
+/** How many dates are still open; with more than one the volunteer picks on the activity page. */
+export async function countUpcomingDates(projectId: string) {
+  return (await api<EventRow[]>(`/projects/${projectId}/events`)).filter(isUpcoming).length;
+}
+
+/** Registers for one date. A full date puts the volunteer on its waitlist instead. */
+export async function registerForDate(eventId: number): Promise<DateStatus> {
+  return (await api<{ status: DateStatus }>(`/events/${eventId}/registrations`, { method: "POST" })).status;
+}
+
+/** Cancels the registration, or leaves the waitlist, for one date. */
+export async function cancelDate(eventId: number) {
   await api(`/events/${eventId}/registrations/me`, { method: "DELETE" });
 }
 
@@ -245,20 +341,27 @@ export async function getSkillsContributed() {
 }
 
 export async function getCertificates(): Promise<Certificate[]> {
-  const rows = await api<{ certificate_id: number; project_title: string; issued_at: string }[]>("/me/certificates");
+  const rows = await api<{ certificate_id: number; verification_code: string; project_title: string; issued_at: string }[]>(
+    "/me/certificates",
+  );
   return rows.map((c) => ({
     id: String(c.certificate_id),
+    code: c.verification_code,
     title: c.project_title,
-    status: "issued",
     issuedOn: `Issued ${shortDay(utcToLocal(c.issued_at).slice(0, 10))}`,
   }));
 }
 
 export async function getPastActivities(): Promise<PastActivity[]> {
-  const rows = await api<{ event_id: number; project_title: string; venue: string | null; start_datetime: string; hours: number | null }[]>(
-    "/me/activities?past=true",
-  );
+  const [rows, pending] = await Promise.all([
+    api<{ event_id: number; project_title: string; venue: string | null; start_datetime: string; hours: number | null }[]>(
+      "/me/activities?past=true",
+    ),
+    api<{ event_id: number }[]>("/me/feedback/pending"),
+  ]);
+  const toRate = new Set(pending.map((p) => p.event_id));
   return rows.map((a) => ({
+    needsFeedback: toRate.has(a.event_id),
     id: String(a.event_id),
     title: a.project_title,
     date: utcToLocal(a.start_datetime).slice(0, 10),
@@ -319,42 +422,43 @@ function rowsFromSlots(slots: AvailabilitySlot[]): AvailabilityRow[] {
 }
 
 /*
-  The database has no columns for "how often" and "preferred time of day", or for the profile photo.
-  Until the team adds them, those two answers are kept in this browser only (localStorage) and the photo
-  is not saved. See BACKEND_INTEGRATION.md.
+  "How often" and "preferred time of day" used to live in this browser only. An old answer is still shown
+  until the volunteer's next save puts it in the database, and the browser copy is then removed.
 */
 const LOCAL_KEY = "volunteerhub:profile-extras";
 interface Extras {
   frequency: string;
   preferredTime: string;
 }
-function readExtras(): Extras {
+function readOldExtras(): Extras {
   try {
     return { frequency: "", preferredTime: "", ...JSON.parse(localStorage.getItem(LOCAL_KEY) ?? "{}") };
   } catch {
     return { frequency: "", preferredTime: "" };
   }
 }
-function writeExtras(x: Extras) {
+function clearOldExtras() {
   try {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(x));
+    localStorage.removeItem(LOCAL_KEY);
   } catch {
-    // Private mode / storage blocked: the two answers just are not remembered
+    // Storage blocked: nothing to clear
   }
 }
 
 function toProfile(p: ProfileApi): VolunteerProfile {
+  const old = readOldExtras();
   return {
     fullName: p.full_name,
     email: p.email,
     phone: p.phone ?? "",
-    photoName: "",
-    skills: p.skills.map((s) => s.skill_name),
+    photoName: p.photo_updated_at ? "Profile photo" : "",
+    skills: [...p.skills, ...p.custom_skills].map((s) => s.skill_name),
     qualifications: p.qualifications.map((q) => q.title).join(", "),
     languages: p.languages.map((l) => l.language),
     interests: p.interests.map((c) => INTEREST_LABEL[c] ?? c),
     availability: slotsFromRows(p.availability),
-    ...readExtras(),
+    frequency: p.volunteering_frequency ?? old.frequency,
+    preferredTime: p.preferred_time_of_day ?? old.preferredTime,
     state: p.state ?? "",
     area: p.city ?? "",
     maxDistanceKm: p.max_travel_km ?? 15,
@@ -381,24 +485,39 @@ export async function getProfileOptions(): Promise<ProfileOptions> {
   };
 }
 
-/** Saves the profile. Skills the database does not know yet (typed in by the volunteer) are skipped and returned. */
-export async function saveVolunteerProfile(profile: VolunteerProfile): Promise<{ profile: VolunteerProfile; skipped: string[] }> {
+/** The saved photo as a blob URL (the photo needs the access token, so a plain image link cannot load it). */
+export async function getProfilePhotoUrl() {
+  const blob = await apiBlob("/me/profile/photo");
+  return blob ? URL.createObjectURL(blob) : null;
+}
+
+/**
+ * Saves the profile, then the photo. Skills from the pick-list go in `skills`; anything the volunteer typed
+ * goes in `custom_skills`. If only the photo fails, the rest is saved and `photoError` says why.
+ */
+export async function saveVolunteerProfile(
+  profile: VolunteerProfile,
+  photo: { file: File | null; remove: boolean },
+): Promise<{ profile: VolunteerProfile; photoError: string | null }> {
   const [current, catalogue] = await Promise.all([
     api<ProfileApi>("/me/profile"),
     api<{ skill_id: number; skill_name: string }[]>("/skills"),
   ]);
   const byName = new Map(catalogue.map((s) => [s.skill_name.toLowerCase(), s.skill_id]));
   const existingSkill = new Map(current.skills.map((s) => [s.skill_id, s]));
-  const skipped: string[] = [];
+  const existingCustom = new Map(current.custom_skills.map((s) => [s.skill_name.toLowerCase(), s]));
   const skills = profile.skills.flatMap((name) => {
     const id = byName.get(name.toLowerCase());
-    if (id === undefined) {
-      skipped.push(name);
-      return [];
-    }
+    if (id === undefined) return [];
     const keep = existingSkill.get(id);
     return [{ skill_id: id, proficiency_level: keep?.proficiency_level ?? 3, years_experience: keep?.years_experience ?? null }];
   });
+  const custom_skills = profile.skills
+    .filter((name) => !byName.has(name.toLowerCase()))
+    .map((skill_name) => {
+      const keep = existingCustom.get(skill_name.toLowerCase());
+      return { skill_name, proficiency_level: keep?.proficiency_level ?? 3, years_experience: keep?.years_experience ?? null };
+    });
   const existingLanguage = new Map(current.languages.map((l) => [l.language.toLowerCase(), l.proficiency]));
   const existingQualification = new Map(current.qualifications.map((q) => [q.title.toLowerCase(), q]));
   const qualifications = profile.qualifications
@@ -410,7 +529,7 @@ export async function saveVolunteerProfile(profile: VolunteerProfile): Promise<{
       return { title, issuer: keep?.issuer ?? null, year_obtained: keep?.year_obtained ?? null, expiry_date: keep?.expiry_date ?? null };
     });
 
-  const saved = await api<ProfileApi>("/me/profile", {
+  let saved = await api<ProfileApi>("/me/profile", {
     method: "PUT",
     json: {
       full_name: profile.fullName.trim() || undefined,
@@ -419,13 +538,23 @@ export async function saveVolunteerProfile(profile: VolunteerProfile): Promise<{
       state: profile.state || null,
       max_travel_km: profile.maxDistanceKm,
       experience_summary: profile.experience.trim() || null,
+      volunteering_frequency: profile.frequency || null,
+      preferred_time_of_day: profile.preferredTime || null,
       skills,
+      custom_skills,
       interests: profile.interests.flatMap((l) => (INTEREST_CODE[l] ? [INTEREST_CODE[l]] : [])),
       languages: profile.languages.map((language) => ({ language, proficiency: existingLanguage.get(language.toLowerCase()) ?? "conversational" })),
       qualifications,
       availability: rowsFromSlots(profile.availability),
     },
   });
-  writeExtras({ frequency: profile.frequency, preferredTime: profile.preferredTime });
-  return { profile: toProfile(saved), skipped };
+  clearOldExtras();
+  let photoError: string | null = null;
+  try {
+    if (photo.file) saved = await api<ProfileApi>("/me/profile/photo", { method: "PUT", file: photo.file });
+    else if (photo.remove && saved.photo_updated_at) saved = await api<ProfileApi>("/me/profile/photo", { method: "DELETE" });
+  } catch (e) {
+    photoError = errorMessage(e);
+  }
+  return { profile: toProfile(saved), photoError };
 }

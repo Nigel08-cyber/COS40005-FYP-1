@@ -49,12 +49,16 @@ export const EXPERIENCE_LEVELS: { label: string; years: number | null }[] = [
   { label: "At least 3 years", years: 3 },
 ];
 
-export const LANGUAGES = ["English, Bahasa Malaysia", "English", "Bahasa Malaysia", "Mandarin", "Tamil", "Any language"];
+export const LANGUAGES = ["English", "Bahasa Malaysia", "Mandarin", "Tamil"];
+/** The backend stores a project's languages as one comma-separated text of at most this length. */
+export const LANGUAGES_MAX_LENGTH = 80;
+/** "English, Mandarin" -> ["English", "Mandarin"]. The old "Any language" option now simply means none selected. */
+export const splitLanguages = (text: string) =>
+  [...new Set(text.split(",").map((l) => l.trim()))].filter((l) => l && l.toLowerCase() !== "any language");
 
 /** Index + 1 is the backend's `preferred_day` (1 = Monday .. 7 = Sunday). */
 export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-export const TIMES = [
-  "06:00", "07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00",
-  "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00", "21:00",
-];
+/** Session start / end times: every hour of the day, 12:00 AM to 11:00 PM. */
+export const SESSION_TIMES = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, "0")}:00`);
+

@@ -7,7 +7,7 @@ import { Card, Placeholder } from "@/components/ui/Card";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { formatDistance, formatShortDate, formatTimeRange } from "@/lib/format";
 import type { Opportunity } from "@/lib/types";
-import { PrimaryAction, StatusBadge } from "./OpportunityStatus";
+import { NO_OPEN_DATES, PrimaryAction, StatusBadge, hasOpenDate } from "./OpportunityStatus";
 import { useVolunteer } from "./VolunteerProvider";
 
 export function OpportunityCard({ opportunity: o }: { opportunity: Opportunity }) {
@@ -29,7 +29,13 @@ export function OpportunityCard({ opportunity: o }: { opportunity: Opportunity }
         </Link>
         <p className="mt-0.5 text-xs text-muted">{o.organisation}</p>
         <p className="mt-1 text-xs text-ink-soft">
-          {formatShortDate(o.start)} · {formatTimeRange(o.start, o.end)} · {[o.area, formatDistance(o.distanceKm)].filter(Boolean).join(" · ")}
+          {[
+            hasOpenDate(o) ? `${formatShortDate(o.start)} · ${formatTimeRange(o.start, o.end)}` : NO_OPEN_DATES,
+            o.area,
+            formatDistance(o.distanceKm),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {o.skills.map((s) => (

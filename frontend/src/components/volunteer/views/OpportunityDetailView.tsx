@@ -1,8 +1,10 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { Badge, SkillTag } from "@/components/ui/Badge";
 import { Card, CardTitle, Placeholder } from "@/components/ui/Card";
+import { ActivityDates } from "@/components/volunteer/ActivityDates";
 import { DataView } from "@/components/volunteer/DataView";
 import { DetailSidebar } from "@/components/volunteer/DetailSidebar";
 import { getOpportunity } from "@/lib/api/volunteer";
@@ -38,9 +40,13 @@ function Detail({ o }: { o: NonNullable<Awaited<ReturnType<typeof getOpportunity
 
       <h1 className="mt-6 text-2xl font-bold tracking-tight sm:text-[28px]">{o.title}</h1>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink-soft">
-        <span className="flex size-6 items-center justify-center rounded-full bg-line text-[10px] font-medium">
-          {o.organisationInitials}
-        </span>
+        {o.organisationLogoUrl ? (
+          <Image src={o.organisationLogoUrl} alt="" width={24} height={24} unoptimized className="size-6 rounded-full object-cover" />
+        ) : (
+          <span className="flex size-6 items-center justify-center rounded-full bg-line text-[10px] font-medium">
+            {o.organisationInitials}
+          </span>
+        )}
         {o.organisation}
         <Badge>{o.category}</Badge>
         <Badge tone="success">Open</Badge>
@@ -62,6 +68,8 @@ function Detail({ o }: { o: NonNullable<Awaited<ReturnType<typeof getOpportunity
             </ul>
           </Card>
 
+          {o.sessions && o.sessions.length > 1 && <ActivityDates opportunity={o} />}
+
           <Card className="p-5">
             <CardTitle>Requirements</CardTitle>
             <h3 className="mt-3 text-xs text-muted">Required skills</h3>
@@ -75,9 +83,17 @@ function Detail({ o }: { o: NonNullable<Awaited<ReturnType<typeof getOpportunity
             <dl className="mt-4 divide-y divide-line text-sm">
               <Row label="Volunteers needed" value={`${o.volunteersNeeded}`} />
               <Row label="Preferred availability" value={o.preferredAvailability} />
-              <Row label="Languages" value={o.languages.length ? o.languages.join(", ") : "Any"} />
+              <Row label="Languages" value={o.languageText || (o.languages.length ? o.languages.join(", ") : "Any")} />
               <Row label="Experience" value={o.experience} />
             </dl>
+            {o.additionalRequirements && (
+              <>
+                <h3 className="mt-3 text-xs text-muted">Additional requirements</h3>
+                <p className="mt-1 whitespace-pre-line break-words text-sm leading-relaxed text-ink-soft [overflow-wrap:anywhere]">
+                  {o.additionalRequirements}
+                </p>
+              </>
+            )}
           </Card>
 
           <Card className="p-5">

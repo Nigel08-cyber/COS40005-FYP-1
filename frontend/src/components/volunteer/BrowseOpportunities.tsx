@@ -97,7 +97,8 @@ export function BrowseOpportunities({ opportunities, today }: { opportunities: O
       if (filters.skills.length && !filters.skills.some((s) => o.skills.includes(s))) return false;
       if (!matchesAvailability(o, filters.availability)) return false;
       if (o.distanceKm !== null && o.distanceKm > filters.maxDistance) return false;
-      if (filters.languages.length && !filters.languages.some((l) => o.languages.includes(l))) return false;
+      // A project without languages accepts any language, so it stays in the results
+      if (filters.languages.length && o.languages.length && !filters.languages.some((l) => o.languages.includes(l))) return false;
       return true;
     });
 

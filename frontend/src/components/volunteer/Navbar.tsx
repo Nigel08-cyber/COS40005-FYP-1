@@ -5,8 +5,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Logo } from "@/components/ui/Logo";
 import { SLIDE_SPRING } from "@/components/ui/MotionProvider";
+import { NotificationBell } from "@/components/ui/NotificationBell";
 import { cx } from "@/lib/format";
 import { UserMenu } from "./UserMenu";
+import { useVolunteer } from "./VolunteerProvider";
 
 const links = [
   { href: "/opportunities", label: "Browse opportunities" },
@@ -17,6 +19,7 @@ const links = [
 
 export function Navbar() {
   const pathname = usePathname();
+  const { state } = useVolunteer();
 
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-surface/90 backdrop-blur">
@@ -25,7 +28,10 @@ export function Navbar() {
 
         <nav className="mx-auto flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
           {links.map((link) => {
-            const active = pathname === link.href || pathname.startsWith(`${link.href}/`);
+            const active =
+              pathname === link.href ||
+              pathname.startsWith(`${link.href}/`) ||
+              (link.href === "/dashboard" && pathname === "/certificates");
             return (
               <Link
                 key={link.href}
@@ -48,7 +54,10 @@ export function Navbar() {
           })}
         </nav>
 
-        <UserMenu />
+        <div className="flex shrink-0 items-center gap-1">
+          <NotificationBell enabled={state.phase === "ready"} audience="volunteer" />
+          <UserMenu />
+        </div>
       </div>
     </header>
   );

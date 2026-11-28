@@ -17,25 +17,23 @@ export type NgoStatus = "pending" | "active" | "suspended";
 
 export interface OrgProfile {
   name: string;
-  /** Not stored by the backend yet */
   type: string;
   description: string;
-  /** Not stored by the backend yet (no upload endpoint) */
+  /** Shown in the upload box; empty when there is no logo */
   logoName: string;
+  /** The saved logo, empty when there is none */
+  logoUrl: string;
   /** Required when the organisation is created; cannot be changed afterwards */
   registrationNo: string;
   areasOfActivity: string[];
   state: string;
   serviceAreas: string[];
-  /** Not stored by the backend yet */
   contactPerson: string;
   email: string;
   phone: string;
   website: string;
   officeAddress: string;
-  /** Not stored by the backend yet */
   standingSkills: string[];
-  /** Not stored by the backend yet */
   typicalVolunteers: string;
 }
 
@@ -61,36 +59,44 @@ export interface Coordinator {
   name: string;
 }
 
+/** One date and time of a project (a backend event). */
+export interface ProjectSession {
+  /** Stable id for the form row */
+  key: string;
+  /** Saved event, null for a new row */
+  eventId: number | null;
+  /** "YYYY-MM-DD" */
+  date: string;
+  /** "HH:mm" */
+  startTime: string;
+  endTime: string;
+  /** Registered + waitlisted volunteers; a session with volunteers cannot be removed here */
+  registered: number;
+}
+
 export interface ProjectDraft {
   title: string;
   /** Category label, e.g. "Food distribution" */
   category: string;
   coordinatorId: string;
   description: string;
-  /** "YYYY-MM-DD" */
-  date: string;
-  /** "HH:mm" */
-  startTime: string;
-  endTime: string;
-  /** Not stored by the backend yet */
+  /** Every date and time of the project */
+  sessions: ProjectSession[];
+  /** On save, each date is copied to the same weekday for `repeatWeeks` weeks in total */
   repeatWeekly: boolean;
+  repeatWeeks: number;
   venue: string;
   area: string;
   volunteersRequired: string;
   /** Label from EXPERIENCE_LEVELS */
   minExperience: string;
-  /** Not stored by the backend yet */
   language: string;
   /** Skill names (from GET /skills) */
   skills: string[];
-  preferredDay: string;
-  preferredFrom: string;
-  preferredTo: string;
-  /** Not stored by the backend yet */
   additionalRequirements: string;
-  /** Not stored by the backend yet */
+  /** False: applications are approved automatically */
   requireApproval: boolean;
-  /** Not stored by the backend yet */
+  /** Not stored by the backend yet (AI matching is Part B) */
   generateAiRecommendations: boolean;
 }
 
@@ -101,9 +107,8 @@ export interface ProjectFormOptions {
   experienceLevels: string[];
   languages: string[];
   skills: string[];
-  days: string[];
-  /** "HH:mm" values offered in the time dropdowns */
-  times: string[];
+  /** "HH:mm" values offered for session start / end times (all 24 hours) */
+  sessionTimes: string[];
 }
 
 export interface ProjectFormData {
@@ -118,8 +123,8 @@ export interface ProjectFormData {
 export interface ExistingProject {
   projectId: string;
   status: "draft" | "active" | "completed" | "cancelled";
-  /** The session that is updated when the date / time / venue change (null = none yet) */
-  eventId: number | null;
+  /** Saved sessions; one removed from the form is cancelled */
+  eventIds: number[];
   /** Coordinator saved on the project, to know whether it changed */
   coordinatorId: string;
 }
@@ -192,32 +197,6 @@ export interface NgoDashboardData {
   upcomingProjects: ProjectListItem[];
 }
 
-// ---------- 15a · Attendance (Project Coordinator) ----------
-
-export type AttendanceStatus = "checked_in" | "checked_out" | "not_arrived";
-
-export interface AttendanceRecord {
-  id: string;
-  volunteer: string;
-  role: string;
-  /** "HH:mm" */
-  checkIn?: string;
-  checkOut?: string;
-  status: AttendanceStatus;
-}
-
-export interface AttendanceEvent {
-  id: string;
-  title: string;
-  /** Local Malaysia time, "YYYY-MM-DDTHH:mm" */
-  start: string;
-  end: string;
-  area: string;
-  expectedVolunteers: number;
-  /** How long one QR token is valid before it rotates */
-  qrRefreshSeconds: number;
-}
-
 // ---------- Project details, applications and team (NGO Administrator + Project Coordinator) ----------
 
 export type ProjectStatus = "draft" | ProjectState;
@@ -233,6 +212,8 @@ export interface ApplicationItem {
   /** False while the backend only sends the volunteer's user id */
   hasName: boolean;
   email: string | null;
+  /** From the volunteer's profile; null when they have not filled it in */
+  yearsExperience: number | null;
   /** null = not provided by the backend */
   skills: string[] | null;
   /** "YYYY-MM-DD" (Malaysia), null when not provided */
@@ -271,6 +252,9 @@ export interface ProjectDetail {
   volunteersNeeded: number | null;
   minExperience: string;
   preferredAvailability: string;
+  language: string;
+  additionalRequirements: string;
+  requireApproval: boolean;
   skills: string[];
   /** "YYYY-MM-DD" */
   created: string;
